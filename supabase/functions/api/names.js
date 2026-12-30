@@ -38,7 +38,7 @@ export function buildName(pattern, v) {
   return parts.filter(Boolean).join(' | ').slice(0, 250);
 }
 /** Static 1, Static 2, Video 1 ... in table order. */
-export function numberRows(rows, kindOf) { const n = { Static: 0, Video: 0 }; return rows.map((r) => { const format = kindOf(r) === 'video' ? 'Video' : 'Static'; return { format, number: ++n[format] }; }); }
+export function numberRows(rows, kindOf) { const n = { Static: 0, Video: 0, Carousel: 0 }; return rows.map((r) => { const k = kindOf(r), format = k === 'video' ? 'Video' : k === 'carousel' ? 'Carousel' : 'Static'; return { format, number: ++n[format] }; }); }
 
 /** Reads cells copied from Excel or Google Sheets (tabs, quotes, line breaks inside a cell). */
 export function parseSheet(text) {

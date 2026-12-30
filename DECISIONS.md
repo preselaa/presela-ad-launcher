@@ -55,3 +55,19 @@ Choices made while building, Dec 30, 2026. The rule was: pick the safest one.
 42. **Typing an hour sets the minutes to 00.** In Ads Manager the minutes stay. The owner asked for 4 to mean 4:00 exactly. AM or PM stays as it was, and an empty box starts at AM.
 43. **No link, no launch window.** The button goes to the link box instead. The engine refuses it too.
 44. **Two ads with the same name get a yellow warning,** not a stop.
+
+## Added so other people can use it without help
+45. **People join with a link the owner copies, not with an email.** The free email sender only reaches the owner, so an email invite would never arrive. A link works in any chat.
+46. **Opening an invite link does not use it up.** WhatsApp, iMessage and Slack open links to show a preview, and that would break a link that works once.
+47. **Others use an authenticator app as their second step** until a sender domain is set up. Nobody waits for a code that can't arrive.
+48. **Practice mode needs nothing.** A pretend ad account fills the gaps, so a new person can try everything in the first minute.
+49. **All new choices start on the normal setting.** Broad, exact ages, daily budget, highest volume, purchases, one ad set, no enhancements. If nobody touches them, a launch is the same as before.
+50. **The audience stays exact unless someone picks wider.** The owner's own ads in Ads Manager use Advantage+ audience, so he may want to switch that and save it as a template.
+51. **The daily limit counts everything together.** Every ad set times its budget, and a budget for the whole time divided by its days.
+52. **Enhancements can be switched on, but music can't.** Meta wants a song with it.
+53. **Results only reads.** The app still can't pause or change an ad, even when the numbers are bad.
+54. **Results uses the real account as soon as there is a key,** also in practice mode. It only looks, and made-up numbers next to real ones would confuse.
+55. **Countries with a verified-advertiser rule get a yellow warning, not a stop.** Meta asks for it on some ads there, not on all.
+56. **The owner can reset someone's second step.** Without email, a lost phone would lock them out for good. The page tells the owner to do it only when the person really asked.
+57. **An owner's account can't be deleted in the app.** Everyone else depends on it.
+58. **Audiences are not carried to another ad account when a launch is copied.** They belong to the account they were made in.

@@ -7,7 +7,7 @@ import { classify, plain } from './errors.js';
 import { hashCode, mailFor, mailReady, newCode, sendCode, sendLink, sendMail } from './mail.js';
 import { makeMeta, NEEDS } from './meta.js';
 import { readCountries } from './names.js';
-import { BUTTONS, bidOf, cleanSetup, planSets, readPost } from './options.js';
+import { BUTTONS, KINDS, bidOf, cleanSetup, planSets, readPost } from './options.js';
 import { major } from './payloads.js';
 import { cleanOff } from './placements.js';
 import { LEVELS, SPANS, ask, readRows, total } from './results.js';
@@ -239,7 +239,7 @@ const after: Record<string, (b: any, u: Who) => Promise<unknown>> = {
     const { s, m } = await reader(u), rows = async (p: Promise<any>) => ((await tell(p)) as any).data || [];
     if (kind === 'places') return { list: (await rows(m.places(q))).map((x: any) => ({ type: x.type, key: String(x.key), name: [x.name, x.type === 'region' ? null : x.region, x.country_name].filter(Boolean).join(', '), country: x.country_code })).filter((x: any) => ['region', 'city', 'zip'].includes(x.type)) };
     if (kind === 'languages') return { list: (await rows(m.languages(q))).map((x: any) => ({ key: x.key, name: x.name })) };
-    if (kind === 'interests') return { list: (await rows(m.interests(q))).map((x: any) => ({ id: String(x.id), name: x.name, type: x.type, size: x.audience_size_lower_bound || null })) };
+    if (kind === 'interests') return { list: (await rows(m.interests(q))).filter((x: any) => KINDS.includes(x.type)).map((x: any) => ({ id: String(x.id), name: x.name, type: x.type, size: x.audience_size_lower_bound || null })) };
     if (kind === 'audiences') return { list: (await rows(m.audiences())).map((x: any) => ({ id: String(x.id), name: x.name, size: x.approximate_count_lower_bound > 0 ? x.approximate_count_lower_bound : null, acct: s.ad_account_id })) };
     throw new Say('Unknown search.');
   },
