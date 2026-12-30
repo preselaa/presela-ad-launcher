@@ -7,7 +7,7 @@ import { hashCode, mailReady, newCode, sendCode } from './mail.js';
 import { makeMeta, NEEDS } from './meta.js';
 import { readCountries } from './names.js';
 import { major } from './payloads.js';
-import { onChannel, readProduct } from './shop.js';
+import { CHANNEL, onChannel, productOf, readProduct, shopifyReady } from './shop.js';
 import { connectFor, every, keyFor, makeStore, workFor } from './store.js';
 
 const env = (k: string) => Deno.env.get(k) || '';
@@ -97,7 +97,7 @@ async function judge(b: any, u: Who) {
   // The saved size comes from the browser, so the real one is read from storage.
   await Promise.all(Object.values(files).filter((f: any) => !f.cleared_at).map(async (f: any) => { const i = await db.storage.from('creatives').info(f.path); if (i.error || !i.data) f.mime = 'missing'; else { f.size = Number((i.data as any).size) || f.size; f.mime = (i.data as any).contentType || f.mime; } }));
   const stores: any = {}, links = [...new Set(ads.map((a) => a.link).filter(Boolean))].slice(0, 20);
-  await Promise.all(links.map(async (l) => { const r: any = await readProduct(l, { resolve }); if (r.ok && r.shop === 'shopify' && u.step.owner) r.channel = await onChannel(r.handle, env); stores[l] = r; }));
+  await Promise.all(links.map(async (l) => { const r: any = await readProduct(l, { resolve }); if (r.ok && r.shop === 'shopify') r.channel = u.step.owner ? await onChannel(r, env) : 'user'; stores[l] = r; }));
   // "Used before" looks at this account's own launches, in the same mode.
   const shas = [...new Set(Object.values(files).map((f: any) => f.sha256).filter(Boolean))], usedFiles = new Set<string>(), usedCopy = new Set<string>();
   const old = must(await db.from('ads').select('copy_hash,feed_file,story_file,launches!inner(mode)').eq('user_id', u.id).eq('launches.mode', s.mode).not('ad_id', 'is', null).order('created_at', { ascending: false }).limit(1000)) as any[]; old.forEach((o) => usedCopy.add(o.copy_hash));
@@ -179,6 +179,12 @@ const after: Record<string, (b: any, u: Who) => Promise<unknown>> = {
   campaigns: async (_b, u) => { const s = await mine(u); if (!s.allow_existing) throw new Say('Existing campaigns are locked. Unlock them in Settings first.'); const d: any = await tell((await client(u, s, s.mode)).campaigns()); return { list: (d.data || []).filter((c: any) => c.objective === 'OUTCOME_SALES' && !/DELETED|ARCHIVED/.test(c.status)).map((c: any) => ({ id: c.id, name: c.name, status: c.effective_status || c.status, budget: major(c.daily_budget, s.currency) || null })) }; },
   adsets: async (b, u) => { const s = await mine(u); if (!s.allow_existing) throw new Say('Existing campaigns are locked. Unlock them in Settings first.'); if (!/^\d+$/.test(String(b.campaign_id))) throw new Say('Pick a campaign.'); const d: any = await tell((await client(u, s, s.mode)).adsets(b.campaign_id)); return { list: (d.data || []).filter((c: any) => !/DELETED|ARCHIVED/.test(c.status)).map((c: any) => ({ id: c.id, name: c.name, status: c.effective_status || c.status, budget: major(c.daily_budget, s.currency) || null })) }; },
   look: async (b) => { const r: any = await readProduct(str(b.link, 1000).replace(/^(?!https?:\/\/)/i, 'https://'), { resolve }); if (!r.ok) throw new Say(r.why + '.'); return r; },
+  // Asks Shopify about a list of product links, for the Products page and the launch page.
+  channel: async (b, u) => {
+    const links = [...new Set((Array.isArray(b.links) ? b.links : []).map((x: unknown) => str(x, 1000)).filter(Boolean))].slice(0, 60) as string[], out: Record<string, { state: string; text: string }> = {};
+    for (let i = 0; i < links.length; i += 6) await Promise.all(links.slice(i, i + 6).map(async (l) => { const p = productOf(l); if (!p) return; const state = u.step.owner ? await onChannel(p, env) : 'user'; out[l] = { state, text: (CHANNEL as any)[state] }; }));
+    return { links: out };
+  },
   check: async (b, u) => { const { checks, s } = await judge(b, u); return { checks, ok: canLaunch(checks), mode: s.mode }; },
   launch: async (b, u) => {
     if (b.confirm !== true || !str(b.click_id, 60)) throw new Say('Press Launch again.');
@@ -215,7 +221,7 @@ const after: Record<string, (b: any, u: Who) => Promise<unknown>> = {
   },
   admin: async (b, u) => {
     if (!u.step.owner) throw new Say('Only the owner can do this.', 403); const what = ['open', 'invite', 'uninvite'].includes(b.do) ? b.do : 'look'; if (/invite/.test(what) && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(b.email || ''))) throw new Say('That email does not look right.');
-    return { ...(must(await db.rpc('srv_admin', { p_do: what, p_email: b.email ? str(b.email, 200) : null, p_open: b.open === true })) as any), secrets: { META_TOKEN: !!env('META_TOKEN'), RESEND_API_KEY: mailReady(env), GOOGLE_API_KEY: !!env('GOOGLE_API_KEY'), SHOPIFY: !!(env('SHOPIFY_STORE') && env('SHOPIFY_CLIENT_ID') && env('SHOPIFY_CLIENT_SECRET')) } };
+    return { ...(must(await db.rpc('srv_admin', { p_do: what, p_email: b.email ? str(b.email, 200) : null, p_open: b.open === true })) as any), secrets: { META_TOKEN: !!env('META_TOKEN'), RESEND_API_KEY: mailReady(env), GOOGLE_API_KEY: !!env('GOOGLE_API_KEY'), SHOPIFY: shopifyReady(env) } };
   },
 };
 

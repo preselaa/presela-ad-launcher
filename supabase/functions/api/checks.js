@@ -1,5 +1,6 @@
 // The checks before a launch. Plain functions. The engine gathers the facts, this file judges them.
 // level: stop = red, the launch is refused. warn = yellow. ok = green.
+import { CHANNEL } from './shop.js';
 export const LIMITS = { image: { types: ['image/jpeg', 'image/png'], bytes: 20 * 1024 * 1024, side: 500 }, video: { types: ['video/mp4', 'video/quicktime'], bytes: 50 * 1024 * 1024, min: 1, max: 14400 } };
 export const pricesIn = (t) => [...String(t || '').matchAll(/\$\s?(\d{1,3}(?:,\d{3})+|\d+)(\.\d{2})?(?!\d)/g)].map((m) => ({ text: m[0].replace(/\s/g, ''), value: Number(m[1].replace(/,/g, '') + (m[2] || '')), whole: !m[2] }));
 /** $9 counts as $9.95. $9.50 does not. */
@@ -32,7 +33,11 @@ export function runChecks({ ads, files, setup, settings: s, stores, products = [
     const allowed = [...(x?.prices || []), ...extra]; if (!allowed.length) return 'The copy has a price, but the store’s price could not be read';
     const bad = [...new Set(found.filter((p) => !priceMatches(p, allowed)).map((p) => p.text))]; return bad.length ? `${bad.join(', ')} is not a price on the product page` : null;
   });
-  group('channel', 'On the Facebook & Instagram sales channel', 'Every product is on the channel.', (a) => { const x = stores[a.link]; if (!x?.ok || x.shop !== 'shopify') return null; if (x.channel === true) return null; if (x.channel === false) return 'The product is not on the Facebook & Instagram sales channel'; const p = products.find((y) => y.id === a.product_id); return p?.on_channel_at ? null : a.product_id ? 'Open Products and tick “It is on the Facebook & Instagram channel”' : 'Pick a saved product, so the sales channel can be confirmed'; });
+  // Shopify is asked directly. "off" stops the launch. When it can't be asked, that is a warning, because the ads are paused anyway.
+  const chan = (a) => { const x = stores[a.link]; return x?.ok && x.shop === 'shopify' ? x.channel || 'user' : 'on'; }, C = 'On the Facebook & Instagram sales channel';
+  if (ads.some((a) => chan(a) === 'off')) group('channel', C, '', (a) => chan(a) === 'off' && CHANNEL.off);
+  if (ads.some((a) => !['on', 'off'].includes(chan(a)))) group('channel', C, '', (a) => !['on', 'off'].includes(chan(a)) && CHANNEL[chan(a)], 'warn');
+  if (ads.every((a) => chan(a) === 'on')) add('channel', 'ok', C, 'Every product is on the channel.');
   group('files', 'Files Meta accepts', 'Every image and video is the right type and size.', (a) => {
     const f = files[a.feed_file], t = files[a.story_file]; if ((a.feed_file && !f) || (a.story_file && !t)) return 'A file did not finish uploading. Remove it and add it again'; if (!f && !t) return 'No image or video'; const why = [];
     for (const x of [f, t].filter(Boolean)) { const l = LIMITS[x.kind]; if (x.cleared_at) why.push('The file was cleared to save space. Add it again'); if (!l || !l.types.includes(x.mime)) why.push(`${x.name}: use JPG, PNG, MP4 or MOV`); else if (x.size > l.bytes) why.push(`${x.name}: over ${l.bytes / 1048576} MB`); if (x.kind === 'image' && x.width && Math.min(x.width, x.height) < l.side) why.push(`${x.name}: too small, at least 500 pixels each way`); if (x.kind === 'video' && x.seconds && (x.seconds < l.min || x.seconds > l.max)) why.push(`${x.name}: wrong length`); }

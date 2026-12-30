@@ -45,7 +45,7 @@ The app now has the full guide, with every click: **Settings > Setup guide**. It
 
 ## Not needed now
 
-- **Sales channel check by itself.** Today you tick a box on each product. To make it automatic, add three secrets on the same Supabase page: `SHOPIFY_STORE` (your `.myshopify.com` address), `SHOPIFY_CLIENT_ID` and `SHOPIFY_CLIENT_SECRET`. The last two are the same ones the Product Tester uses.
+- **Sales channel check.** Add three secrets on the same Supabase page: `SHOPIFY_STORE` (your store's `.myshopify.com` address), `SHOPIFY_CLIENT_ID` and `SHOPIFY_CLIENT_SECRET`. The last two come from the Shopify app you made for the Product Tester: Shopify Dev Dashboard > your app > Overview > Credentials. Until then you get a yellow warning.
 - **Emails to other people.** The free test sender only reaches you. To send codes to others, add and verify your domain in Resend, then add the secret `MAIL_FROM`, like `Ad Launcher <login@yourdomain.com>`, and change the sender email in step 2.
 - **Google Drive.** Works for shared folders without a key. If Google ever blocks it, a `GOOGLE_API_KEY` secret (Google Drive API) makes it use the official way.
 - **Other people.** They make their own Meta app and paste their own key. Do **Emails to other people** first.

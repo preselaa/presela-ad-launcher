@@ -66,3 +66,14 @@ export function readCountries(text) {
   const codes = [], bad = []; for (const t of String(text ?? '').split(/[,;\n]+/).map((x) => x.trim()).filter(Boolean)) { const c = oneCountry(t); if (c) { codes.push(c); continue; } const parts = t.split(/\s+/).map(oneCountry); if (parts.length > 1 && parts.every(Boolean)) codes.push(...parts); else bad.push(t.slice(0, 40)); }
   return { codes: [...new Set(codes)].slice(0, 25), bad };
 }
+
+/** A file name as people read it: no ending, and no size words like 4x5 or story. */
+export const fileLabel = (name) => baseName(name).replace(STORY, ' ').replace(FEED, ' ').replace(/[\s_-]+$/, '').replace(/^[\s_-]+/, '').replace(/ {2,}/g, ' ').trim() || baseName(name);
+/**
+ * Names for a whole batch. rows: [{ pattern, product, file, format, number, concept, creator, date }].
+ * Without a product the file name is used. If that already ends in a number, no second number is added, unless two ads would get the same name.
+ */
+export function batchNames(rows) {
+  const make = (r, plain) => buildName(r.pattern, { ...r, product: r.product || (r.file ? fileLabel(r.file) : ''), number: plain ? '' : r.number }), ends = (r) => !r.product && r.file && /\d\)?$/.test(fileLabel(r.file)), first = rows.map((r) => make(r, ends(r))), n = new Map(); for (const x of first) n.set(x, (n.get(x) || 0) + 1);
+  return rows.map((r, i) => (n.get(first[i]) > 1 ? make(r, false) : first[i]));
+}

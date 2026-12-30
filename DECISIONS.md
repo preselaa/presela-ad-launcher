@@ -26,7 +26,7 @@ Choices made while building, Dec 30, 2026. The rule was: pick the safest one.
 17. **Audience is exact.** Meta's own audience expansion is off, so country and ages are what you typed. Placements are automatic.
 18. **Pixel event is Purchase, button is Shop now, 18 to 65+, US**, unless changed.
 19. **"Used before" only knows launches from this app**, not older ads in the account.
-20. **The sales channel check is a tick box per product** until the Shopify keys are added. A product that is not confirmed blocks the launch.
+20. **The sales channel check asks Shopify.** A product that is off the channel stops the launch. If the keys are missing or Shopify does not answer, it is a yellow warning and not a stop, because the ads are paused anyway.
 21. **Bundle and shipping prices** must be typed on the product as "other prices that are OK", because the store page does not list them all.
 22. **WebP pictures are turned into JPG** in the browser, because Meta wants JPG or PNG.
 23. **File limits are 20 MB for pictures and 50 MB for videos.** 50 MB is the most Supabase's free plan takes.
@@ -44,3 +44,6 @@ Choices made while building, Dec 30, 2026. The rule was: pick the safest one.
 31. **An unknown country stops the launch.** Before, it could fall back to the US without saying so.
 32. **Files named by ad-spy tools get a yellow warning.** Using another brand's ad without permission is a common reason for a restriction.
 33. **Limits and the stopped queue are per user, not per ad account.** If Meta restricts one account, everything waits until Resume.
+34. **The ad rows have no heading row.** Each box has its own label instead, so it reads the same at every width.
+35. **"From box 3" stays visible, and only the "+ Add" words hide** until the box is hovered or clicked. Otherwise a grey text could look typed in.
+36. **The channel check only answers for the store the keys belong to.** Another store can have a product with the same name.

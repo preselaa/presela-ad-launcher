@@ -54,6 +54,12 @@ pg_cron, every minute --> worker --> queue.js --> guard() in meta.js --> Meta, o
 
 **Other**: `supabase/migrations/`, `tests/`.
 
+**The launch page, top to bottom:** 1 upload (one slim row once there are files), 2 the ads, 3 text for every ad, 4 where they go. The bar at the bottom always shows campaign, ad set and budget (`goesHtml()`), and popups sit just above it (`placeToast()`). Every box in an ad has its own label. The ad table changes shape with its own width (`@container ads`), not the window's. On phones an ad is closed until "Edit text" is pressed.
+
+**Sales channel.** `onChannel()` in `shop.js` asks Shopify for the product in the link and gives back `on`, `off` or why it could not check. `off` stops a launch, the rest is a warning. `products.on_channel_at` is an old tick box and is not used anymore.
+
+**Names.** `batchNames()` in `names.js`. Without a product it uses the file name, and leaves the number out if the file name already ends in one, unless two ads would get the same name.
+
 ## 5. Accounts
 
 - Signup is invite-only. The trigger `private.guard_signup` checks `private.config`, `private.invites` and `private.owners`. The owner opens it in Settings > People.
@@ -117,14 +123,14 @@ pg_cron, every minute --> worker --> queue.js --> guard() in meta.js --> Meta, o
 |---|---|
 | `RESEND_API_KEY`, optional `MAIL_FROM` | Login codes |
 | `META_TOKEN` | The owner's ad account |
-| `SHOPIFY_STORE`, `SHOPIFY_CLIENT_ID`, `SHOPIFY_CLIENT_SECRET` | Optional: sales channel check |
+| `SHOPIFY_STORE`, `SHOPIFY_CLIENT_ID`, `SHOPIFY_CLIENT_SECRET` | The sales channel check, for the owner's own store. Read-only, needs `read_products` and `read_publications` |
 | `GOOGLE_API_KEY` | Optional: official Drive API |
 
 The database Vault holds `project_url` and `worker_key`. The key is random, made by the migration, and only the timer and the worker use it.
 
 ## 10. Tests
 
-- `npm test`: 60 tests with no setup. The lock, 100 ads, lost answers, stop rules, checks, names, links.
+- `npm test`: 62 tests with no setup. The lock, 100 ads, lost answers, stop rules, checks, names, links.
 - `tests/local/`: a small stand-in for Supabase on a plain Postgres, running the real migration and the real functions.
   - `node tests/local/stack.mjs` needs Postgres (`PGURL`), Deno (`DENO`), and the npm packages `pg` and `@supabase/supabase-js` (`PG_FROM` points at a package.json that has them).
   - `node --test tests/local/engine.test.mjs`: 25 tests of accounts, privacy, launches, and real mode against a pretend graph.facebook.com with two ad accounts. Start the stack fresh each time.
