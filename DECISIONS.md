@@ -1,0 +1,39 @@
+# Decisions
+
+Choices made while building, Dec 30, 2026. The rule was: pick the safest one.
+
+## Safety
+1. **Practice mode is the start.** The app has a pretend Meta server built in. Everyone starts there. Real mode needs the token, a green connection test, and typing REAL. That typing is the owner's "go".
+2. **The first real launch is 1 ad.** After one real ad comes back paused and checked, bigger launches open up.
+3. **Campaign, ad set and ads are all made paused.** The owner turns on all three in Ads Manager.
+4. **The lock is a short allow list.** Six kinds of create, a few reads, only the listed fields, only the saved ad account. A hidden "method" field, batches and copies are refused too.
+5. **Changing the ad account number switches back to practice mode.**
+6. **Enhancements can't be turned on.** The page shows them all as off with no working switch, because the owner never wants them.
+7. **"Show next to other brands' ads" and music are turned off too.** They sit outside Meta's main list.
+8. **Speed: at most 85% of Meta's score.** 60 points in 5 minutes means about 5 ads every 5 minutes, so 40 ads take about 40 minutes. The plan guessed 20 to 30, but reading each ad back costs a point too.
+9. **The daily limit holds ads back instead of refusing them.** 40 ads with a limit of 10 go out over 4 days by themselves.
+10. **No answer from Meta is not a failure.** The app looks for the ad first, then tries again, up to 3 times. A clear "no" from Meta is never sent again unless the owner presses Retry.
+
+## Accounts
+11. **An authenticator app can be the second step from day one.** Email codes need an email sender, and signing up for one is the owner's click.
+12. **The second step lasts 24 hours** per login, then a new code is needed.
+13. **An authenticator app only counts if it was added during the first setup or by someone already past the second step.** Otherwise a stolen password would be enough to add one.
+14. **5 wrong codes lock the account for 15 minutes.** At most 6 codes an hour.
+15. **Only the owner's account can use the META_TOKEN secret.** Other people can only use practice mode until Meta approves the app. The Facebook login button is not built yet.
+16. **The owner's details are in the database, not in the code.** They fill in when the invited email signs up.
+
+## Launches
+17. **Audience is exact.** Meta's own audience expansion is off, so country and ages are what you typed. Placements are automatic.
+18. **Pixel event is Purchase, button is Shop now, 18 to 65+, US**, unless changed.
+19. **"Used before" only knows launches from this app**, not older ads in the account.
+20. **The sales channel check is a tick box per product** until the Shopify keys are added. A product that is not confirmed blocks the launch.
+21. **Bundle and shipping prices** must be typed on the product as "other prices that are OK", because the store page does not list them all.
+22. **WebP pictures are turned into JPG** in the browser, because Meta wants JPG or PNG.
+23. **File limits are 20 MB for pictures and 50 MB for videos.** 50 MB is the most Supabase's free plan takes.
+24. **A feed file and its story file must be the same type**, both pictures or both videos.
+25. **Carousel ads are not in this version.** The plan only asks for one file, or one pair, per ad.
+
+## Hosting
+26. **The live page comes from the `gh-pages` branch.** That is the one that switched GitHub Pages on without a click in GitHub's settings.
+27. **The Edge Functions load their code from this repo, locked to one commit.** A push never changes the live engine by accident.
+28. **Fonts, colors and login style match the Product Tester.** Text is bigger and darker than in the style reference.
