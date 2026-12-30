@@ -1,0 +1,53 @@
+// The audience, budget and bidding choices in box 2 of Launch Ads. The lists come from the engine's options.js, so the screen and the engine always agree.
+import { BIDS, DEVICES, EVENTS, GENDERS, SPLITS, WINDOWS, labelOf } from '../supabase/functions/api/options.js';
+export const choices0 = () => ({ budget_kind: 'daily', end_time: '', bid: 'auto', bid_amount: '', event: 'PURCHASE', goal: 'number', window: 'normal', gender: 'all', device: 'all', wide: false, split: 'one', split_size: 5, places_in: [], places_out: [], languages: [], interests: [], aud_in: [], aud_out: [] });
+export const CHOICE_KEYS = Object.keys(choices0());
+const few = (l, n = 2) => (l.length > n ? `${l.slice(0, n).map((x) => x.name.split(',')[0]).join(', ')} and ${l.length - n} more` : l.map((x) => x.name.split(',')[0]).join(', '));
+/** The audience in a few words. Only what is different from normal. */
+export const whoWords = (s) => [s.gender === 'women' ? 'women only' : s.gender === 'men' ? 'men only' : '', s.places_in?.length && `only in ${few(s.places_in)}`, s.places_out?.length && `not in ${few(s.places_out)}`, s.languages?.length && `speaks ${few(s.languages)}`, s.interests?.length && `likes ${few(s.interests)}`, s.aud_in?.length && `only ${few(s.aud_in)}`, s.aud_out?.length && `leaves out ${few(s.aud_out)}`, s.device && s.device !== 'all' && labelOf(DEVICES, s.device).toLowerCase(), s.wide && 'Meta may look wider'].filter(Boolean);
+export const moneyWords = (s, cash) => [s.bid && s.bid !== 'auto' && `${labelOf(BIDS, s.bid).toLowerCase()}${Number(s.bid_amount) ? ` ${s.bid === 'roas' ? s.bid_amount : cash(s.bid_amount)}` : ''}`, s.goal === 'value' && s.bid !== 'roas' && 'highest value', s.event && s.event !== 'PURCHASE' && `counts “${labelOf(EVENTS, s.event)}”`, s.window && s.window !== 'normal' && labelOf(WINDOWS, s.window)].filter(Boolean);
+
+const BOX = {
+  places_in: ['places', 'Only in these states, cities or zips', 'Empty means the whole country', 'Type a state, city or zip'],
+  places_out: ['places', 'Leave out these places', 'They never see the ads', 'Type a state, city or zip'],
+  interests: ['interests', 'Interests and behaviors', 'Empty means everyone. That is called broad', 'Type a hobby, brand or job'],
+  languages: ['languages', 'Languages', 'Empty means every language', 'Type a language'],
+  aud_in: ['audiences', 'Only show to your own audiences', 'Lists you made in Meta, like store visitors', 'Click to see your audiences'],
+  aud_out: ['audiences', 'Leave out your own audiences', 'Like people who already bought', 'Click to see your audiences'],
+};
+export function makeChoices({ $, $$, e, api, D, S, cash, info, redraw, saved }) {
+  const pick = (k, l, list, small = '', extra = '') => `<label class="f"><span>${l}${extra}</span>${small ? `<small>${small}</small>` : ''}<select data-s="${k}">${list.map(([v, t]) => `<option value="${v}" ${String(D().setup[k]) === v ? 'selected' : ''}>${e(t)}</option>`).join('')}</select></label>`;
+  const chips = (k) => D().setup[k].map((x, i) => `<span class="chip">${e(x.name)}<button type="button" data-chip="${k}" data-i="${i}" aria-label="Take out ${e(x.name)}">×</button></span>`).join('');
+  const box = (k) => { const [, l, small, hint] = BOX[k]; return `<div class="f pickbox" data-pick="${k}"><label for="p-${k}">${l}</label><small>${small}</small><div class="chips">${chips(k)}</div><div class="hitbox"><input id="p-${k}" autocomplete="off" placeholder="${hint}"><div class="hits" hidden></div></div></div>`; };
+  const narrowed = (s) => ['places_in', 'places_out', 'interests', 'languages', 'aud_in', 'aud_out'].some((k) => s[k].length);
+
+  const audience = (countries, ages, placements) => { const s = D().setup; return `<div class="g3b" style="margin-top:12px">${countries}${ages}${pick('gender', 'Gender', GENDERS)}${pick('device', 'Devices', DEVICES)}${pick('wide', 'How strict is this audience', [['false', 'Exact. Meta keeps to it'], ['true', 'Wider. Meta may go past it (Advantage+)']], '', ` ${info('How strict is this audience', 'Exact keeps to what you pick here. Wider is what Ads Manager calls Advantage+ audience. Meta uses your ages and interests as a hint and may show the ads to others too. Countries, places and the audiences you leave out always count.')}`)}</div>
+    <details id="narrow" ${S.narrowOpen || narrowed(s) ? 'open' : ''}><summary>States, interests, languages and your own audiences</summary><div class="g2" style="margin-top:12px">${Object.keys(BOX).map(box).join('')}</div></details><p class="small mut">${placements}</p>`; };
+  /** own: true when this launch brings its own budget. False when it joins a campaign that already has one. */
+  const money = (own, camp) => { const s = D().setup; return `<div class="g3b" style="margin-top:12px">${own ? pick('budget_kind', 'Budget type', [['daily', 'Daily budget'], ['lifetime', 'One budget for the whole time']]) : ''}<div class="f" id="end"></div>${pick('split', 'How the ads are split', SPLITS, '', ` ${info('How the ads are split', 'One ad set lets Meta pick the winners by itself. Every ad in its own ad set gives each ad its own test. With the budget on the ad set, each ad set gets the full budget.')}`)}${s.split === 'groups' ? `<label class="f">Ads in each ad set<input type="number" min="1" max="50" data-s="split_size" value="${e(s.split_size)}"></label>` : ''}<div id="bidf" class="two">${bid(own, camp)}</div>${pick('goal', 'What Meta aims for', [['number', 'The most sales'], ['value', 'The most money (highest value)']])}${s.goal === 'value' || s.bid === 'roas' ? '' : pick('event', 'What counts as a result', EVENTS)}${pick('window', 'When a sale counts', WINDOWS, '', ` ${info('When a sale counts', 'How long after a click or a view Meta still counts a sale for the ad. Leave it on normal unless you know why you want another one.')}`)}</div>`; };
+  function bid(own, camp) {
+    const s = D().setup, how = own ? s.bid : camp?.bid || 'auto', l = { cost: 'About this much per sale', bid: 'Never bid more than', roas: 'Lowest ROAS you want' }[how], amount = l ? `<label class="f">${l}<small>${how === 'roas' ? 'Like 1.8' : `In ${e(S.s.currency)}`}</small><input type="number" min="0.01" step="0.01" inputmode="decimal" data-s="bid_amount" value="${e(s.bid_amount)}"></label>` : '';
+    return own ? `${pick('bid', 'Bidding', BIDS, '', ` ${info('Bidding', 'Highest volume spends the whole budget for the most sales. The others hold Meta to a number you pick, and may spend less or nothing if it can’t reach it.')}`)}${amount}` : amount ? `<p class="small">That campaign uses “${e(labelOf(BIDS, how))}”, so the new ad set needs an amount.</p>${amount}` : '';
+  }
+  const moneySum = () => { const s = D().setup, l = [s.budget_kind === 'lifetime' ? 'one budget for the whole time' : 'daily', ...moneyWords(s, cash), s.end_time ? 'with an end date' : 'no end date', s.split === 'one' ? 'one ad set' : labelOf(SPLITS, s.split).toLowerCase()]; return l.join(' · '); };
+
+  // ---------- the boxes you search in ----------
+  let timer = 0, turn = 0; const hitsOf = (b) => $('.hits', b), REDRAW = ['budget_kind', 'bid', 'split', 'goal'];
+  const show = (b, list, note) => { const h = hitsOf(b), k = b.dataset.pick, have = new Set(D().setup[k].map((x) => String(x.key ?? x.id))); b.list = list.filter((x) => !have.has(String(x.key ?? x.id))); h.hidden = false; h.innerHTML = b.list.length ? b.list.slice(0, 40).map((x, i) => `<button type="button" data-hit="${i}">${e(x.name)}${x.type && x.type !== 'interests' ? ` <small>${e(x.type.replace(/_/g, ' '))}</small>` : ''}${x.size ? ` <small>${Intl.NumberFormat('en-US', { notation: 'compact' }).format(x.size)}+ people</small>` : ''}</button>`).join('') : `<p>${note}</p>`; };
+  async function look(b, q) {
+    const kind = BOX[b.dataset.pick][0], me = ++turn, h = hitsOf(b); if (kind !== 'audiences' && q.trim().length < 2) { h.hidden = true; return; }
+    if (kind === 'audiences' && S.auds?.of === S.s.account_id) return show(b, S.auds.list.filter((x) => x.name.toLowerCase().includes(q.trim().toLowerCase())), q ? 'None with that name.' : 'You have no custom audiences in this ad account yet. Make them in Ads Manager, under Audiences.');
+    h.hidden = false; h.innerHTML = '<p>Looking…</p>'; try { const { list } = await api('find', { kind, q: q.trim() }); if (kind === 'audiences') { S.auds = { of: S.s.account_id, list }; return b.isConnected && look(b, $('input', b).value); } if (me === turn && b.isConnected) show(b, list, 'Nothing found. Try another word.'); } catch (x) { if (me === turn && b.isConnected) h.innerHTML = `<p>${e(x.message)}</p>`; }
+  }
+  const add = (b, i) => { const k = b.dataset.pick, x = b.list?.[i]; if (!x) return; const { size, ...keep } = x; D().setup[k].push(keep); $('.chips', b).innerHTML = chips(k); const n = $('input', b); n.value = ''; hitsOf(b).hidden = true; n.focus(); saved(); };
+  document.addEventListener('input', (v) => {
+    const b = v.target.closest?.('.pickbox'), k = v.target.dataset?.s; if (b) { clearTimeout(timer); timer = setTimeout(() => look(b, v.target.value), BOX[b.dataset.pick][0] === 'audiences' ? 0 : 350); }
+    if (k === 'wide') D().setup.wide = v.target.value === 'true'; if (REDRAW.includes(k)) { redraw(); $(`[data-s="${k}"]`)?.focus(); }
+  });
+  document.addEventListener('focusin', (v) => { const b = v.target.closest?.('.pickbox'); if (b && v.target.matches('input') && BOX[b.dataset.pick][0] === 'audiences') look(b, v.target.value); });
+  document.addEventListener('focusout', (v) => { const b = v.target.closest?.('.pickbox'); if (b) setTimeout(() => { if (b.isConnected && !b.contains(document.activeElement)) hitsOf(b).hidden = true; }, 180); });
+  document.addEventListener('keydown', (v) => { const b = v.target.closest?.('.pickbox'); if (!b || !v.target.matches('input')) return; if (v.key === 'Enter') { v.preventDefault(); if (!hitsOf(b).hidden) add(b, 0); } if (v.key === 'Escape' && !hitsOf(b).hidden) { v.stopPropagation(); hitsOf(b).hidden = true; } if (v.key === 'Backspace' && !v.target.value && D().setup[b.dataset.pick].length) { D().setup[b.dataset.pick].pop(); $('.chips', b).innerHTML = chips(b.dataset.pick); saved(); } });
+  document.addEventListener('click', (v) => { const h = v.target.closest?.('[data-hit]'), c = v.target.closest?.('[data-chip]'); if (h) add(h.closest('.pickbox'), +h.dataset.hit); if (c) { const k = c.dataset.chip; D().setup[k].splice(+c.dataset.i, 1); $('.chips', c.closest('.pickbox')).innerHTML = chips(k); saved(); } });
+  document.addEventListener('toggle', (v) => { if (v.target.id === 'narrow') S.narrowOpen = v.target.open; }, true);
+  return { audience, money, bid, moneySum };
+}

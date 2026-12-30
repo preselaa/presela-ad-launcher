@@ -61,6 +61,16 @@ begin
 end $$;
 
 -- ---------- people ----------
+-- "Joined" now means they opened their link and have a login. An invite link alone already makes an empty account.
+create or replace function public.srv_admin(p_do text, p_email text default null, p_open boolean default null) returns jsonb language plpgsql security definer set search_path = '' as $$
+begin
+  if p_do = 'open' then update private.config set signup_open = p_open where id = 1;
+  elsif p_do = 'invite' then insert into private.invites(email) values (lower(trim(p_email))) on conflict do nothing;
+  elsif p_do = 'uninvite' then delete from private.invites i where i.email = lower(trim(p_email)) and not exists(select 1 from private.owners o where o.email = i.email);
+  end if;
+  return jsonb_build_object('signup_open', (select signup_open from private.config where id = 1),
+    'invites', coalesce((select jsonb_agg(jsonb_build_object('email', i.email, 'joined', exists(select 1 from auth.users u where lower(u.email) = i.email and u.email_confirmed_at is not null)) order by i.created_at) from private.invites i), '[]'::jsonb));
+end $$;
 -- The owner can help someone who is stuck. The engine checks that the caller is the owner before it asks.
 create function public.srv_person(p_email text) returns jsonb language sql stable security definer set search_path = '' as $$
   select jsonb_build_object('id', u.id, 'confirmed', u.email_confirmed_at is not null, 'owner', exists(select 1 from private.owners o where o.email = lower(u.email))) from auth.users u where lower(u.email) = lower(trim(p_email))

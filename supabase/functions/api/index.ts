@@ -288,6 +288,8 @@ const after: Record<string, (b: any, u: Who) => Promise<unknown>> = {
     }
     if (what === 'test_mail') { if (!mailReady(env)) throw new Say('There is no RESEND_API_KEY yet.'); extra = { mail: await sendMail(env, { to: email, subject: 'Test email from Ad Launcher', text: 'It works. Login codes and invites can reach this address.', html: '<p style="font:17px/1.5 Arial,sans-serif">It works. Login codes and invites can reach this address.</p>' }) }; }
     if (what === 'fresh_step') { const p = await other(); for (const f of must(await db.auth.admin.mfa.listFactors({ userId: p.id })).factors) must(await db.auth.admin.mfa.deleteFactor({ id: f.id, userId: p.id })); must(await db.rpc('srv_fresh_step', { p_user: p.id })); }
+    // Someone who never opened their link only has an empty account. It goes together with the invite.
+    if (what === 'uninvite') { const p = await person(); if (p?.confirmed && !p.owner) throw new Say('They already have an account. Press Remove to delete it.'); if (p && !p.owner) await erase(p.id); }
     if (what === 'remove') { if (b.confirm !== true) throw new Say('Confirm it first.'); const p = await other(); await erase(p.id); must(await db.rpc('srv_admin', { p_do: 'uninvite', p_email: email })); }
     return { ...(must(await db.rpc('srv_admin', { p_do: ['open', 'invite', 'uninvite'].includes(what) ? what : 'look', p_email: email, p_open: b.open === true })) as any), ...extra, mail_from: env('MAIL_FROM') || null, secrets: { META_TOKEN: !!env('META_TOKEN'), RESEND_API_KEY: mailReady(env), GOOGLE_API_KEY: !!env('GOOGLE_API_KEY'), SHOPIFY: shopifyReady(env) } };
   },

@@ -45,15 +45,16 @@ export const nextDay = (c, now) => (c > now.slice(11) ? now.slice(0, 10) : plusD
 // ---------- the box itself ----------
 const svg = (d) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`, CAL = svg('M4 6h16v14H4zM4 10h16M8 3v4m8-4v4'), CLOCK = svg('M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2');
 /** host: an empty element. get() and set(text) read and save the value. zone(): the ad account's time zone. */
-export function startBox(host, { get, set, zone }) {
+export function startBox(host, { get, set, zone, note = () => '', end = false, need = () => false }) {
+  const N = end ? { p: 'end', word: 'End' } : { p: 'when', word: 'Start' };
   const z = zone(), now = () => wall(Date.now(), z), touch = matchMedia('(pointer: coarse)').matches; let day = '', time = emptyTime(), picked = false, month = '', timer = 0;
   if (get()) { day = get().slice(0, 10); time = timeOf(get()); picked = true; }
-  host.innerHTML = `<div class="lab2"><span id="st-d">Start date</span><button type="button" class="link" data-clear hidden>Clear</button></div><small data-hint></small><div class="when"><span class="w1">${CAL}<input id="when-day" ${touch ? 'type="date"' : 'type="text" autocomplete="off" placeholder="Pick a day"'} aria-label="Start date"></span><span class="w2">${CLOCK}<input id="when-time" ${touch ? 'type="time"' : 'type="text" autocomplete="off" spellcheck="false"'} aria-label="Start time"><span class="tz"></span></span><div class="cal" hidden></div></div>`;
-  const q = (s) => host.querySelector(s), d = q('#when-day'), t = q('#when-time'), cal = q('.cal'), full = () => (day && time.h !== null ? `${day}T${clock(time)}` : '');
+  host.innerHTML = `<div class="lab2"><span>${N.word} date</span><button type="button" class="link" data-clear hidden>Clear</button></div><small data-hint></small><div class="when"><span class="w1">${CAL}<input id="${N.p}-day" ${touch ? 'type="date"' : 'type="text" autocomplete="off" placeholder="Pick a day"'} aria-label="${N.word} date"></span><span class="w2">${CLOCK}<input id="${N.p}-time" ${touch ? 'type="time"' : 'type="text" autocomplete="off" spellcheck="false"'} aria-label="${N.word} time"><span class="tz"></span></span><div class="cal" hidden></div></div>`;
+  const q = (s) => host.querySelector(s), d = q(`#${N.p}-day`), t = q(`#${N.p}-time`), cal = q('.cal'), full = () => (day && time.h !== null ? `${day}T${clock(time)}` : '');
   const mark = () => { if (!touch && document.activeElement === t) t.setSelectionRange(time.part * 3, time.part * 3 + 2); };
   function draw() {
     if (touch) { d.value = day; d.min = now().slice(0, 10); t.value = clock(time); } else { if (document.activeElement !== d) d.value = day ? longDate(day) : ''; t.value = timeText(time); mark(); }
-    const w = full(), late = w && w <= now(), hint = q('[data-hint]'); q('.tz').textContent = zoneName(w, z); q('[data-clear]').hidden = !day && time.h === null; hint.className = late ? 'miss' : ''; hint.textContent = late ? 'That time has already passed. Pick a later one' : w ? 'No end date. Runs until you turn it off' : 'Empty starts it when you turn it on';
+    const w = full(), late = w && w <= now(), hint = q('[data-hint]'); q('.tz').textContent = zoneName(w, z); q('[data-clear]').hidden = !day && time.h === null; hint.className = late || (end && !w && need()) ? 'miss' : ''; hint.textContent = late ? 'That time has already passed. Pick a later one' : end ? (w ? 'The ads stop by themselves then' : need() ? 'Needed for this budget type' : 'Empty means they run until you turn them off') : w ? note() || 'No end date. Runs until you turn it off' : 'Empty starts it when you turn it on';
   }
   function save() { const w = full(); if (w !== get()) set(w); draw(); }
   // Typing only a time picks the day for you: today if that time is still ahead, or else tomorrow.
