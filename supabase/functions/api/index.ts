@@ -121,6 +121,12 @@ const after: Record<string, (b: any, u: Who) => Promise<unknown>> = {
       const m = await client(u, s, mode), one = async (label: string, p: Promise<any>, pick: (d: any) => any) => { try { const d = await p; return { label, ...pick(d) }; } catch (e) { return { label, ok: false, text: plain(e) }; } };
       const find = (key: string, name: string, id: string) => (d: any) => { const list = (d.data || []).map((x: any) => ({ id: String(x.id), name: x[name] })), hit = list.find((x: any) => x.id === id); return { key, list, ok: !!hit, id: hit?.id, name: hit?.name, text: hit ? hit.name : list.length ? 'Pick one below.' : 'None found. Give the system user access to it.' }; };
       const out = [await one('Ad account', m.account(), (d) => ({ key: 'ad_account', ok: d.account_status === 1, id: s.ad_account_id, name: d.name, currency: d.currency, text: d.account_status === 1 ? d.name : `${d.name}: Meta says this account is not active (status ${d.account_status}).` })), await one('Facebook Page', m.pages(), find('page', 'name', s.page_id)), await one('Instagram', m.instagrams(s.page_id), find('instagram', 'username', s.instagram_id)), await one('Pixel', m.pixels(), find('pixel', 'name', s.pixel_id))];
+      const bad = out.filter((x: any) => !x.ok);
+      if (mode === 'live' && bad.length) try {
+        const miss: string[] = await m.missing();
+        if (miss.length) for (const x of bad) x.text += ` The token is missing: ${miss.join(', ')}.`;
+        else for (const x of bad) x.text += ' The token has every permission it needs.';
+      } catch { /* the line above already says what is wrong */ }
       return out;
     };
     const live = !!tokenFor(u), parts: any[] = await run(live ? 'live' : 'practice');

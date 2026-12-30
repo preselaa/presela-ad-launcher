@@ -19,7 +19,8 @@ const CREATE = {
   adcreatives: { fields: ['name', 'object_story_spec', 'asset_feed_spec', 'degrees_of_freedom_spec', 'contextual_multi_ads', 'url_tags'], paused: false },
   ads: { fields: ['name', 'adset_id', 'creative', 'status'], paused: true },
 };
-const READ = [/^act_\d+$/, /^act_\d+\/(connected_instagram_accounts|adspixels|promote_pages|campaigns|advideos)$/, /^\d+$/, /^\d+\/(ads|adsets)$/];
+const READ = [/^act_\d+$/, /^act_\d+\/(connected_instagram_accounts|adspixels|promote_pages|campaigns|advideos)$/, /^\d+$/, /^\d+\/(ads|adsets)$/, /^me\/permissions$/];
+export const NEEDS = ['ads_management', 'ads_read', 'pages_show_list', 'pages_read_engagement', 'pages_manage_ads', 'instagram_basic', 'business_management'];
 const READ_FIELDS = ['fields', 'limit', 'after', 'effective_status'];
 
 /** The lock. ctx = { account, ours: Set of campaign and ad set ids this app made, existing: true only when the user unlocked it for this launch } */
@@ -96,6 +97,8 @@ export function makeMeta({ token, account, ours = new Set(), existing = false, s
       if (!list.length && failed) throw failed;
       return { data: list };
     },
+    // Which of the permissions the app needs are not on the token.
+    missing: async () => { const d = await call('read_permissions', 'GET', 'me/permissions', {}), on = (d.data || []).filter((x) => x.status === 'granted').map((x) => x.permission); return NEEDS.filter((x) => !on.includes(x)); },
     pixels: () => call('read_pixels', 'GET', `${act}/adspixels`, { fields: 'id,name', limit: 100 }),
     campaigns: () => call('read_campaigns', 'GET', `${act}/campaigns`, { fields: 'id,name,status,effective_status,objective,daily_budget,lifetime_budget,created_time', limit: 100 }),
     campaign: (cid) => call('read_campaign', 'GET', String(cid), { fields: 'id,name,status,objective,daily_budget,lifetime_budget,account_id' }),

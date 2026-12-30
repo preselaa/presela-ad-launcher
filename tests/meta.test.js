@@ -123,3 +123,11 @@ test('the Instagram account is found on the ad account or on the Page, by its us
   assert.deepEqual((await look([{ id: '2', username: 'a' }], { id: '555' }, true)).found, ['2']);
   await assert.rejects(look([], {}, true));
 });
+
+test('the connection test can name the permissions a token is missing', async () => {
+  const send = async () => new Response(JSON.stringify({ data: [{ permission: 'ads_management', status: 'granted' }, { permission: 'ads_read', status: 'granted' }, { permission: 'pages_show_list', status: 'granted' }, { permission: 'pages_read_engagement', status: 'granted' }, { permission: 'pages_manage_ads', status: 'granted' }, { permission: 'business_management', status: 'granted' }, { permission: 'instagram_basic', status: 'declined' }] }), { status: 200 });
+  const m = makeMeta({ token: 't', account: ACCOUNT, send });
+  assert.deepEqual(await m.missing(), ['instagram_basic']);
+  for (const p of ['me', 'me/accounts']) await assert.rejects(m.attempt('GET', p, {}), Blocked);
+  await assert.rejects(m.attempt('POST', 'me/permissions', {}), Blocked); await assert.rejects(m.attempt('DELETE', 'me/permissions', {}), Blocked);
+});
