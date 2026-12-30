@@ -1,0 +1,50 @@
+// Looks at a product page the way a shopper would: does it open, is it in stock, what does it cost. Read-only.
+export const privateAddress = (ip) => {
+  const s = String(ip).toLowerCase().replace(/^::ffff:/, ''), p = s.split('.').map(Number);
+  if (p.length === 4 && p.every((n) => n >= 0 && n <= 255)) return p[0] === 0 || p[0] === 10 || p[0] === 127 || p[0] >= 224 || (p[0] === 100 && p[1] >= 64 && p[1] <= 127) || (p[0] === 169 && p[1] === 254) || (p[0] === 172 && p[1] >= 16 && p[1] <= 31) || (p[0] === 192 && (p[1] === 168 || (p[1] === 0 && p[2] === 0))) || (p[0] === 198 && (p[1] === 18 || p[1] === 19));
+  return s === '::' || s === '::1' || /^(f[cd]|fe[89ab]|ff)/.test(s) || !s.includes(':');
+};
+export function safeUrl(u) {
+  let x; try { x = new URL(String(u).trim()); } catch { throw new Error('That link does not look right.'); }
+  const h = x.hostname.toLowerCase();
+  if (x.protocol !== 'https:' && x.protocol !== 'http:') throw new Error('Use a normal web link.');
+  if (!h.includes('.') || /^[\d.]+$/.test(h) || h.includes(':') || /(^|\.)(localhost|local|internal|lan|home|arpa)$/.test(h) || x.username || x.password || x.port) throw new Error('That link cannot be opened.');
+  return x;
+}
+/** Opens a public web page. Every hop is checked, so a link can never point the server at something private. */
+export async function open(u, { fetch: go = fetch, resolve, max = 3e6, timeout = 15000 } = {}) {
+  let x = safeUrl(u);
+  for (let i = 0; i < 6; i++) {
+    if (resolve) { const ips = await resolve(x.hostname).catch(() => []); if (ips.some(privateAddress)) throw new Error('That link cannot be opened.'); }
+    const r = await go(x.href, { redirect: 'manual', signal: AbortSignal.timeout(timeout), headers: { 'user-agent': 'Mozilla/5.0 (compatible; AdLauncher/1.0)', accept: 'text/html,application/json;q=0.9,*/*;q=0.5', 'accept-language': 'en-US,en;q=0.9' } });
+    if (r.status >= 300 && r.status < 400 && r.headers.get('location')) { x = safeUrl(new URL(r.headers.get('location'), x).href); await r.body?.cancel(); continue; }
+    const parts = []; let size = 0; for await (const c of r.body ?? []) { size += c.length; if (size > max) break; parts.push(c); }
+    const b = new Uint8Array(parts.reduce((a, c) => a + c.length, 0)); let o = 0; for (const c of parts) { b.set(c, o); o += c.length; }
+    return { ok: r.ok, status: r.status, url: x, text: new TextDecoder().decode(b), headers: r.headers };
+  }
+  throw new Error('That link keeps redirecting.');
+}
+export async function readProduct(link, opts = {}) {
+  try {
+    const page = await open(link, opts); if (!page.ok) return { ok: false, why: `The link does not open (${page.status})` };
+    const m = page.url.pathname.match(/\/products\/([^/]+)\/?$/);
+    if (m) { const r = await open(`${page.url.origin}/products/${m[1].replace(/\.js$/, '')}.js`, opts).catch(() => null); let p = null; try { p = r?.ok && JSON.parse(r.text); } catch { /* not a Shopify store */ }
+      if (p?.variants?.length) return { ok: true, shop: 'shopify', title: p.title, handle: p.handle, prices: [...new Set(p.variants.flatMap((v) => [v.price, v.compare_at_price]).filter((n) => n > 0).map((n) => n / 100))], in_stock: p.available ?? p.variants.some((v) => v.available) }; }
+    const out = { ok: true, shop: 'other', title: (page.text.match(/<title[^>]*>([^<]*)/i) || [])[1]?.trim() || '', prices: [], in_stock: null };
+    for (const j of page.text.matchAll(/<script[^>]+application\/ld\+json[^>]*>([\s\S]*?)<\/script>/gi)) try {
+      const walk = (o) => { if (!o || typeof o !== 'object') return; if (Array.isArray(o)) return o.forEach(walk); for (const f of /Product/.test(String(o['@type'])) ? [].concat(o.offers || []) : []) { for (const n of [f.price, f.lowPrice, f.highPrice]) if (Number(n) > 0) out.prices.push(Number(n)); if (f.availability) out.in_stock = out.in_stock || /InStock|PreOrder|BackOrder|Limited/i.test(f.availability); } if (o['@graph']) walk(o['@graph']); }; walk(JSON.parse(j[1]));
+    } catch { /* broken data on their page */ }
+    out.prices = [...new Set(out.prices)]; return out;
+  } catch (e) { return { ok: false, why: /private|cannot be opened|look right|normal web|redirect/i.test(e.message) ? e.message.replace(/\.$/, '') : 'The link did not open in time' }; }
+}
+let token = null, until = 0;
+/** Asks Shopify if a product is on the Facebook & Instagram channel. Optional: needs three secrets. Returns true, false, or null when it can't tell. Read-only. */
+export async function onChannel(handle, env) {
+  const shop = env('SHOPIFY_STORE'), id = env('SHOPIFY_CLIENT_ID'), secret = env('SHOPIFY_CLIENT_SECRET'); if (!shop || !id || !secret || !/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/.test(shop) || !/^[\p{L}\p{N}_-]+$/u.test(handle || '')) return null;
+  try {
+    if (!token || Date.now() > until) { const r = await fetch(`https://${shop}/admin/oauth/access_token`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'client_credentials', client_id: id, client_secret: secret }), signal: AbortSignal.timeout(15000) }); if (!r.ok) return null; const d = await r.json(); token = d.access_token; until = Date.now() + (d.expires_in - 600) * 1000; }
+    const r = await fetch(`https://${shop}/admin/api/2026-10/graphql.json`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-shopify-access-token': token }, body: JSON.stringify({ query: 'query($q:String!){ products(first:1, query:$q){ nodes{ handle resourcePublicationsV2(first:30){ nodes{ isPublished publication{ catalog{ title } } } } } } }', variables: { q: `handle:${handle}` } }), signal: AbortSignal.timeout(15000) });
+    const p = (await r.json())?.data?.products?.nodes?.[0]; if (!p || p.handle !== handle) return null;
+    return p.resourcePublicationsV2.nodes.some((x) => x.isPublished && /facebook/i.test(x.publication?.catalog?.title || ''));
+  } catch { return null; }
+}
