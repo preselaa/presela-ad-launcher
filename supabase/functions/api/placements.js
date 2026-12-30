@@ -34,8 +34,10 @@ export function cleanOff(list) {
 }
 export const labels = (ids) => PLACES.filter((p) => ids.includes(p.id)).map((p) => p.label);
 const group = (on) => { const t = { publisher_platforms: [...new Set(on.map((p) => p.platform))] }; for (const p of on) (t[`${p.platform}_positions`] ??= []).push(p.position); return t; };
+// Some spots only exist on one kind of device, and Meta refuses a list that mixes them up.
+const DESK = ['facebook:feed', 'facebook:right_hand_column', 'facebook:marketplace', 'facebook:search', 'facebook:instream_video'], fits = (id, device) => (device === 'desktop' ? DESK.includes(id) : device === 'mobile' ? id !== 'facebook:right_hand_column' : true);
 /** What goes into the ad set. Nothing off = nothing sent, and Meta uses every placement. */
-export function placementSpec(list) { const off = cleanOff(list); return off.length ? group(PLACES.filter((p) => !off.includes(p.id))) : {}; }
+export function placementSpec(list, device = 'all') { const off = cleanOff(list); return off.length || device === 'desktop' ? group(PLACES.filter((p) => !off.includes(p.id) && fits(p.id, device))) : {}; }
 
 const TALL = ['facebook:story', 'facebook:facebook_reels', 'instagram:story', 'instagram:reels'];
 /** The spots that show the tall (9:16) file, without the ones that are off. null = all of them are off. */

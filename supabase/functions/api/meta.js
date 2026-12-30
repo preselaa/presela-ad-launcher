@@ -14,14 +14,14 @@ export class MetaError extends Error {
 const CREATE = {
   adimages: { fields: ['bytes', 'filename'], paused: false },
   advideos: { fields: ['file_url', 'title', 'name'], paused: false },
-  campaigns: { fields: ['name', 'objective', 'status', 'special_ad_categories', 'buying_type', 'daily_budget', 'bid_strategy', 'is_adset_budget_sharing_enabled'], paused: true },
-  adsets: { fields: ['name', 'campaign_id', 'status', 'daily_budget', 'bid_strategy', 'billing_event', 'optimization_goal', 'promoted_object', 'targeting', 'start_time', 'attribution_spec', 'is_dynamic_creative'], paused: true },
-  adcreatives: { fields: ['name', 'object_story_spec', 'asset_feed_spec', 'degrees_of_freedom_spec', 'contextual_multi_ads', 'url_tags'], paused: false },
+  campaigns: { fields: ['name', 'objective', 'status', 'special_ad_categories', 'buying_type', 'daily_budget', 'lifetime_budget', 'bid_strategy', 'is_adset_budget_sharing_enabled'], paused: true },
+  adsets: { fields: ['name', 'campaign_id', 'status', 'daily_budget', 'lifetime_budget', 'bid_strategy', 'bid_amount', 'bid_constraints', 'billing_event', 'optimization_goal', 'promoted_object', 'targeting', 'start_time', 'end_time', 'attribution_spec', 'is_dynamic_creative', 'dsa_beneficiary', 'dsa_payor'], paused: true },
+  adcreatives: { fields: ['name', 'object_story_id', 'instagram_user_id', 'object_story_spec', 'asset_feed_spec', 'degrees_of_freedom_spec', 'contextual_multi_ads', 'url_tags'], paused: false },
   ads: { fields: ['name', 'adset_id', 'creative', 'status'], paused: true },
 };
-const READ = [/^act_\d+$/, /^act_\d+\/(connected_instagram_accounts|adspixels|promote_pages|campaigns|advideos)$/, /^\d+$/, /^\d+\/(ads|adsets)$/, /^me\/(permissions|adaccounts)$/];
+const READ = [/^act_\d+$/, /^act_\d+\/(connected_instagram_accounts|adspixels|promote_pages|campaigns|advideos|ads|insights|customaudiences|targetingsearch)$/, /^search$/, /^\d+$/, /^\d+\/(ads|adsets)$/, /^me\/(permissions|adaccounts)$/];
 export const NEEDS = ['ads_management', 'ads_read', 'pages_show_list', 'pages_read_engagement', 'pages_manage_ads', 'instagram_basic', 'business_management'];
-const READ_FIELDS = ['fields', 'limit', 'after', 'effective_status'];
+const READ_FIELDS = ['fields', 'limit', 'after', 'effective_status', 'q', 'type', 'location_types', 'level', 'breakdowns', 'date_preset', 'time_range'];
 
 /** The lock. ctx = { account, ours: Set of campaign and ad set ids this app made, existing: true only when the user unlocked it for this launch } */
 export function guard(method, path, params, ctx) {
@@ -33,6 +33,7 @@ export function guard(method, path, params, ctx) {
   if (method === 'GET') {
     if (!READ.some((r) => r.test(path))) no('That read is not on the list.');
     if (path.startsWith('act_') && path.split('/')[0] !== `act_${ctx.account}`) no('That is a different ad account.');
+    if (path === 'search' && !['adgeolocation', 'adlocale'].includes(params.type)) no('That search is not on the list.');
     for (const k of Object.keys(params)) if (!READ_FIELDS.includes(k)) no(`"${k}" is not allowed on a read.`);
     return;
   }
@@ -53,6 +54,7 @@ export function guard(method, path, params, ctx) {
 
 const cut = (s, token) => { let t = String(s || ''); if (token) t = t.split(token).join('[token]'); return t.replace(/EAA[A-Za-z0-9]{20,}/g, '[token]').replace(/access_token=[^&\s"]+/g, 'access_token=[token]').slice(0, 500); };
 export const POINTS = { GET: 1, POST: 3 };
+const AD_FIELDS = 'id,name,effective_status,created_time,creative{id,effective_object_story_id,thumbnail_url,title,body}';
 
 /**
  * send: a fetch-like function. The real one is fetch, practice mode uses the pretend server in fake-meta.js. Both go through guard().
@@ -102,9 +104,9 @@ export function makeMeta({ token, account, ours = new Set(), existing = false, s
     // Which of the permissions the app needs are not on the token.
     missing: async () => { const d = await call('read_permissions', 'GET', 'me/permissions', {}), on = (d.data || []).filter((x) => x.status === 'granted').map((x) => x.permission); return NEEDS.filter((x) => !on.includes(x)); },
     pixels: () => call('read_pixels', 'GET', `${act}/adspixels`, { fields: 'id,name', limit: 100 }),
-    campaigns: () => call('read_campaigns', 'GET', `${act}/campaigns`, { fields: 'id,name,status,effective_status,objective,daily_budget,lifetime_budget,created_time', limit: 100 }),
-    campaign: (cid) => call('read_campaign', 'GET', String(cid), { fields: 'id,name,status,objective,daily_budget,lifetime_budget,account_id' }),
-    adsets: (cid) => call('read_adsets', 'GET', `${cid}/adsets`, { fields: 'id,name,status,effective_status,daily_budget,lifetime_budget,created_time', limit: 100 }),
+    campaigns: () => call('read_campaigns', 'GET', `${act}/campaigns`, { fields: 'id,name,status,effective_status,objective,daily_budget,lifetime_budget,bid_strategy,created_time', limit: 100 }),
+    campaign: (cid) => call('read_campaign', 'GET', String(cid), { fields: 'id,name,status,objective,daily_budget,lifetime_budget,bid_strategy,account_id' }),
+    adsets: (cid) => call('read_adsets', 'GET', `${cid}/adsets`, { fields: 'id,name,status,effective_status,daily_budget,lifetime_budget,created_time', limit: 200 }),
     adset: (sid) => call('read_adset', 'GET', String(sid), { fields: 'id,name,status,campaign_id,account_id,is_dynamic_creative' }),
     // Which placements an ad set really has, to compare with what was asked.
     adsetPlaces: (sid) => call('check_placements', 'GET', String(sid), { fields: 'id,status,targeting' }),
@@ -112,6 +114,14 @@ export function makeMeta({ token, account, ours = new Set(), existing = false, s
     videos: () => call('find_video', 'GET', `${act}/advideos`, { fields: 'id,title', limit: 50 }),
     video: (vid) => call('read_video', 'GET', String(vid), { fields: 'status,picture,thumbnails{uri,is_preferred}' }),
     ad: (aid) => call('check_ad', 'GET', String(aid), { fields: 'id,status,effective_status,creative{id,degrees_of_freedom_spec,contextual_multi_ads,asset_feed_spec}' }),
+    // Searches for the audience boxes, the results page and "use an ad I already have". They only read.
+    places: (q) => call('find_places', 'GET', 'search', { type: 'adgeolocation', location_types: ['region', 'city', 'zip'], q, limit: 25 }),
+    languages: (q) => call('find_languages', 'GET', 'search', { type: 'adlocale', q, limit: 25 }),
+    interests: (q) => call('find_interests', 'GET', `${act}/targetingsearch`, { q, limit: 40 }),
+    audiences: () => call('read_audiences', 'GET', `${act}/customaudiences`, { fields: 'id,name,subtype,approximate_count_lower_bound', limit: 200 }),
+    insights: (p) => call('read_results', 'GET', `${act}/insights`, p),
+    myAds: (after) => call('read_ads', 'GET', `${act}/ads`, { fields: AD_FIELDS, limit: 100, ...(after ? { after } : {}) }),
+    oneAd: (aid) => call('read_ad', 'GET', String(aid), { fields: `${AD_FIELDS},account_id` }),
     // uploads
     uploadImage: async (b64, filename) => { const d = await call('upload_image', 'POST', `${act}/adimages`, { bytes: b64, filename }, 90000); const h = Object.values(d?.images || {})[0]?.hash; if (!h) throw new MetaError({ message: 'Meta did not send back the image.' }, 200, true); return h; },
     uploadVideo: async (url, title) => id(await call('upload_video', 'POST', `${act}/advideos`, { file_url: url, title, name: title }, 90000)),

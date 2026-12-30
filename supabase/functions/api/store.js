@@ -27,8 +27,8 @@ export function makeStore(db) {
     lastWrite: async (u) => { const r = must(await db.from('api_log').select('created_at').eq('user_id', u).eq('mode', 'live').eq('method', 'POST').eq('blocked', false).order('id', { ascending: false }).limit(1).maybeSingle()); return r ? Date.parse(r.created_at) : 0; },
     log: async (r) => { must(await db.from('api_log').insert({ user_id: r.user_id, launch_id: r.launch_id || null, ad: r.ad || null, mode: r.mode, action: r.action, method: r.method, path: r.path, ok: r.ok, blocked: r.blocked, http: r.http, points: r.points, ms: r.ms, error: r.error })); },
     madeSince: async (u, from) => { const r = await db.from('ads').select('id, launches!inner(mode)', { count: 'exact', head: true }).eq('user_id', u).eq('launches.mode', 'live').gt('made_at', new Date(from).toISOString()); if (r.error) throw new Error(r.error.message); return r.count || 0; },
-    knownIds: async (u, except) => new Set(must(await db.from('launches').select('campaign_id,adset_id').eq('user_id', u).neq('id', except)).flatMap((l) => [l.campaign_id, l.adset_id]).filter(Boolean)),
-    ours: async (u, account) => new Set(must(await db.from('launches').select('campaign_id,adset_id,made_campaign,made_adset').eq('user_id', u).eq('ad_account_id', account)).flatMap((l) => [l.made_campaign && l.campaign_id, l.made_adset && l.adset_id]).filter(Boolean)),
+    knownIds: async (u, except) => new Set(must(await db.from('launches').select('campaign_id,adset_id,sets').eq('user_id', u).neq('id', except)).flatMap((l) => [l.campaign_id, l.adset_id, ...(l.sets || []).map((x) => x.id)]).filter(Boolean)),
+    ours: async (u, account) => new Set(must(await db.from('launches').select('campaign_id,adset_id,sets,made_campaign,made_adset').eq('user_id', u).eq('ad_account_id', account)).flatMap((l) => [l.made_campaign && l.campaign_id, l.made_adset && l.adset_id, ...(l.sets || []).map((x) => x.id)]).filter(Boolean)),
   };
 }
 /** Where the pretend Meta server keeps what it "made", one box per user. */
@@ -38,8 +38,12 @@ const practiceStore = (db, u) => ({
   list: async (kind, parent) => { let q = db.from('practice_objects').select('*').eq('user_id', u).eq('kind', kind); if (parent != null) q = q.eq('parent', String(parent)); return must(await q.order('created_at', { ascending: false }).limit(200)); },
   drop: async (id) => { must(await db.from('practice_objects').delete().eq('user_id', u).eq('id', String(id))); },
 });
+// Practice mode needs no Facebook at all. Whatever is not filled in yet gets a pretend one, so a new person can try everything first.
+const PRETEND = { ad_account: ['100000000000001', 'Practice ad account'], page: ['100000000000002', 'Practice Page'], instagram: ['100000000000003', 'practice_instagram'], pixel: ['100000000000004', 'Practice Pixel'] };
+export const withPretend = (s) => { const out = { ...s }; for (const [k, [id, name]] of Object.entries(PRETEND)) if (!out[`${k}_id`]) { out[`${k}_id`] = id; out[`${k}_name`] = name; } return out; };
 /** One client for one user. Real mode needs that user's own token. Practice mode never leaves this server. */
 export async function connectFor({ db, store, user, s, mode, token, target, hooks = {} }) {
+  if (mode !== 'live') s = withPretend(s);
   const account = s.ad_account_id, ours = await store.ours(user, account), common = { account, ours, existing: target !== undefined && target !== 'new_campaign' && s.allow_existing === true, ...hooks };
   if (mode === 'live') return token ? makeMeta({ ...common, token }) : null;
   return makeMeta({ ...common, token: 'practice', send: fakeMeta(practiceStore(db, user), { names: { account: s.ad_account_name, page: s.page_name, page_id: s.page_id, instagram: s.instagram_name, instagram_id: s.instagram_id, pixel: s.pixel_name, pixel_id: s.pixel_id } }).send });
