@@ -42,6 +42,7 @@ pg_cron, every minute --> worker --> queue.js --> guard() in meta.js --> Meta, o
 - `store.js`: the database side of the queue, and `connectFor()`, which picks real or pretend Meta.
 - `payloads.js`: builds the campaign, ad set, creative and ad.
 - `enhancements.js`: every Meta enhancement, and `readBack()`.
+- `placements.js`: every placement, which are off by default, what is sent, and `stillOn()` for the read-back. The screen uses it too.
 - `errors.js`: turns Meta errors into plain words and decides what stops the queue.
 - `fake-meta.js`: the pretend Meta server, for practice mode and tests.
 - `checks.js`: the red and yellow checks. The engine gathers facts, this file judges them.
@@ -50,11 +51,17 @@ pg_cron, every minute --> worker --> queue.js --> guard() in meta.js --> Meta, o
 - `drive.js`: Google Drive folders shared by link.
 - `mail.js`: sends login codes through Resend.
 
-**Screen** (`web/`): `app.js` (everything), `guide.js` (the words of the setup guide), `files.js` (sizes, previews, fingerprints), `style.css`, `config.js` (public address and key), `supabase.js` (library copy).
+**Screen** (`web/`): `app.js` (everything), `guide.js` (the words of the setup guide), `files.js` (sizes, previews, fingerprints), `when.js` (the start date and time box, and time zones), `style.css`, `config.js` (public address and key), `supabase.js` (library copy).
 
 **Other**: `supabase/migrations/`, `tests/`.
 
-**The launch page, top to bottom:** 1 upload (one slim row once there are files), 2 the ads, 3 text for every ad, 4 where they go. The bar at the bottom always shows campaign, ad set and budget (`goesHtml()`), and popups sit just above it (`placeToast()`). Every box in an ad has its own label. The ad table changes shape with its own width (`@container ads`), not the window's. On phones an ad is closed until "Edit text" is pressed.
+**The launch page, top to bottom:** 1 upload (one slim row once there are files), 2 names, link and budget (`drawDest()`), 3 the ads, 4 text for every ad (`drawBase()`). The bar at the bottom always shows campaign, ad set and budget (`goesHtml()`), and popups sit just above it (`placeToast()`). Every box in an ad has its own label. The ad table changes shape with its own width (`@container ads`), not the window's. On phones an ad is closed until "Edit text" is pressed.
+
+**The link.** `base.link` in box 2 is the one link for all ads. A row only keeps its own `link` when it is different (`oneLink()`). `linkState()` shows what is missing, and Launch Ads does not open without a link on every ad. Bulk Edit changes the one link when no ads are ticked, and only the ticked ads when some are.
+
+**Start time.** `setup.start_time` is the wall clock in the ad account's time zone (`2026-12-31T04:00`). `payload()` turns it into a real moment with `toIso()`. The zone is `settings.timezone`, read from Meta by `connection` or once by the action `zone`. Without it the computer's zone is used. On a touch screen the box is the phone's own date and time picker.
+
+**Placements.** `settings.placements_off` lists what is off. `setup.who` keeps it for a running launch.
 
 **Sales channel.** `onChannel()` in `shop.js` asks Shopify for the product in the link and gives back `on`, `off` or why it could not check. `off` stops a launch, the rest is a warning. `products.on_channel_at` is an old tick box and is not used anymore.
 
@@ -76,7 +83,7 @@ pg_cron, every minute --> worker --> queue.js --> guard() in meta.js --> Meta, o
 
 | Table | Holds | Browser can |
 |---|---|---|
-| `settings` | The ad account in use, limits, pace, mode, queue state, copy rules, name pattern | Read, change some columns |
+| `settings` | The ad account in use, limits, pace, mode, queue state, copy rules, name pattern | Read, change some columns (also `placements_off`) |
 | `accounts` | Every saved ad account: ids, mode, last good test, if it has a key | Read |
 | `products`, `presets`, `drafts` | Saved products, templates, unfinished batches | Everything |
 | `files` | Images and videos, with their Meta ids by `mode:account` | Add, read |
@@ -92,7 +99,8 @@ pg_cron, every minute --> worker --> queue.js --> guard() in meta.js --> Meta, o
 2. `launch` runs all of it again. Any red item refuses the launch. `click_id` makes a double click one launch.
 3. `srv_make_launch` saves the launch and its ads together. `setup.who` keeps the Page, Instagram, pixel, currency, tags and account it was approved with. The queue uses those, never the account that is open on the screen now.
 4. `queue.js` makes the campaign, then the ad set, then for each ad: upload, creative, ad, read back. Each id is saved right away.
-5. The read-back must show `PAUSED` and no enhancement as `OPT_IN`. If not, the ad is red. An ad that is not paused also stops the whole queue.
+5. A new ad set is read back once (`placeStep()`). `setup.placed` is `ok`, `left_on` (names in `setup.left_on`) or `unsure`, and the launch page shows a warning for the last two.
+6. The read-back of each ad must show `PAUSED` and no enhancement as `OPT_IN`. If not, the ad is red. An ad that is not paused also stops the whole queue.
 
 **No doubles.** Before making a campaign, ad set, video or ad, `pending` is saved. If the answer gets lost or the worker dies, the next try sees `pending` and looks in Meta first. An ad is found by its creative, which no other ad uses. If you change this, keep `pending` when the error is on our side.
 
@@ -105,8 +113,8 @@ pg_cron, every minute --> worker --> queue.js --> guard() in meta.js --> Meta, o
 ## 8. What is sent to Meta (v27.0)
 
 - Campaign: `OUTCOME_SALES`, lowest cost, budget on the campaign or the ad set.
-- Ad set: purchases on the pixel, countries and ages, `advantage_audience: 0`, no placement list.
-- One file and one text: a plain ad. More texts: `asset_feed_spec` with `DEGREES_OF_FREEDOM`. Feed and story files: `PLACEMENT` with two rules. The first sends the tall file to stories and reels, the second has no limits and covers the rest.
+- Ad set: purchases on the pixel, countries and ages, `advantage_audience: 0`, and the placements that are on (`placementSpec()`). With nothing off, no list. An ad set that already exists is never changed. `placement_soft_opt_out` is not sent, so Meta's "5% on excluded placements" stays off, which is its default for apps.
+- One file and one text: a plain ad. More texts: `asset_feed_spec` with `DEGREES_OF_FREEDOM`. Feed and story files: `PLACEMENT` with two rules. The first sends the tall file to the stories and reels that are on (`tallSpec()`), the second has no limits and covers the rest.
 - Every feature in `enhancements.js` is sent as `OPT_OUT`, plus `contextual_multi_ads` and empty `audios` for images. From v27.0, Meta may turn on `product_extensions` if it is left out, so the read-back warns when Meta does not confirm it.
 - Tracking tags go in `url_tags`.
 
@@ -114,6 +122,7 @@ pg_cron, every minute --> worker --> queue.js --> guard() in meta.js --> Meta, o
 - `asset_feed_spec: { audios: [] }` on a plain image ad (last line of `creative()` in `payloads.js`).
 - A feature name Meta no longer knows (`enhancements.js`). The error names it. Remove it there.
 - Several texts that share one label on a feed and story pair. Meta's page does not say if that is allowed. It does say only one description is.
+- **The placement list on a sales ad set.** Meta is removing this choice from sales campaigns, one ad account at a time, and has not said what its API does then. The read-back shows it. If Meta refuses it, turn every placement on in Settings and launch again.
 - The empty second placement rule, and `facebook_reels` in the first one.
 - Whether `promote_pages`, `connected_instagram_accounts` (plus the Page's `instagram_business_account`) and `adspixels` show the right things for the system user.
 
@@ -130,12 +139,12 @@ The database Vault holds `project_url` and `worker_key`. The key is random, made
 
 ## 10. Tests
 
-- `npm test`: 62 tests with no setup. The lock, 100 ads, lost answers, stop rules, checks, names, links.
+- `npm test`: 80 tests with no setup. The lock, 100 ads, lost answers, stop rules, checks, names, links, placements, and the date and time box.
 - `tests/local/`: a small stand-in for Supabase on a plain Postgres, running the real migration and the real functions.
   - `node tests/local/stack.mjs` needs Postgres (`PGURL`), Deno (`DENO`), and the npm packages `pg` and `@supabase/supabase-js` (`PG_FROM` points at a package.json that has them).
   - `node --test tests/local/engine.test.mjs`: 25 tests of accounts, privacy, launches, and real mode against a pretend graph.facebook.com with two ad accounts. Start the stack fresh each time.
   - `python3 tests/local/screen_test.py <media folder> <screenshot folder>`: clicks through the whole app with Playwright, desktop and phone.
-- In practice mode, words in an ad name cause faults: `[fail once]`, `[fail]`, `[stuck]` (an enhancement stays on), `[reject]`.
+- In practice mode, words in an ad name cause faults: `[fail once]`, `[fail]`, `[stuck]` (an enhancement stays on), `[reject]`. In an ad set name: `[keeps placements]` (Meta ignores the list), `[no placements]` (Meta refuses it).
 
 ## 11. Putting changes live
 

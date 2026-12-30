@@ -47,6 +47,7 @@ export const CHANNEL = {
   other: 'Not checked. This link is from a different store than your Shopify keys',
   gone: 'Not checked. Shopify has no product with this link',
   failed: 'Not checked. Shopify did not answer. Try again in a minute',
+  notshop: 'Not checked. This link is not a Shopify product page',
   user: 'Not checked. Look in Shopify that the product is on the Facebook & Instagram channel',
 };
 const bare = (h) => String(h || '').toLowerCase().replace(/^www\./, '');

@@ -5,6 +5,7 @@ import { guard, makeMeta, Blocked } from '../supabase/functions/api/meta.js';
 import { FEATURES, readBack } from '../supabase/functions/api/enhancements.js';
 import { creative } from '../supabase/functions/api/payloads.js';
 import { classify } from '../supabase/functions/api/errors.js';
+import { cleanOff, DEFAULT_OFF, PLACES, placementSpec, stillOn, tallSpec } from '../supabase/functions/api/placements.js';
 import { ACCOUNT, world } from './memory.js';
 
 const some = (n, f = () => ({})) => Array.from({ length: n }, (_, i) => ({ feed_file: `file${i}`, ...f(i) }));
@@ -131,3 +132,23 @@ test('the connection test can name the permissions a token is missing', async ()
   for (const p of ['me', 'me/accounts']) await assert.rejects(m.attempt('GET', p, {}), Blocked);
   await assert.rejects(m.attempt('POST', 'me/permissions', {}), Blocked); await assert.rejects(m.attempt('DELETE', 'me/permissions', {}), Blocked);
 });
+
+// ---------- placements ----------
+const OFF = DEFAULT_OFF, inMode = (mode) => ({ mode, ads: some(2), settings: { placements_off: OFF } });
+test('placements that are off are not sent, and with nothing off no list is sent', () => {
+  const s = placementSpec(OFF); assert.deepEqual(s.publisher_platforms, ['facebook', 'instagram']); for (const x of ['marketplace', 'instream_video', 'facebook_reels_overlay']) assert.ok(!s.facebook_positions.includes(x)); assert.ok(s.facebook_positions.includes('right_hand_column')); assert.ok(!s.threads_positions && !s.audience_network_positions && !JSON.stringify(s).includes('explore"'));
+  assert.deepEqual(placementSpec([]), {}); assert.deepEqual(placementSpec(['nonsense', 'facebook:feed']), {}, 'Facebook feed can never be off'); assert.deepEqual(cleanOff(['instagram:stream']), ['instagram:stream', 'threads:threads_stream']); assert.deepEqual(cleanOff(null), []);
+});
+test('every way to switch placements makes something Meta takes', async () => {
+  const free = PLACES.filter((p) => !p.locked).map((p) => p.id), sets = [free, ...free.map((x) => [x]), ...free.map((x) => free.filter((y) => y !== x))];
+  for (const off of sets) { const store = memoryStore(), w = world({ ads: [{ feed_file: 'a' }], mode: 'practice', settings: { placements_off: off }, send: fakeMeta(store).send }); await w.runAll(); assert.equal(w.launch.status, 'done', `${off}: ${w.launch.last_error}`); assert.equal(w.launch.setup.placed, 'ok', String(off)); }
+});
+test('the ad set is read back once: right, left on, and no answer', async () => {
+  for (const mode of ['live', 'practice']) { const store = memoryStore(), w = world({ ...inMode(mode), send: fakeMeta(store).send }); await w.runAll(); assert.equal(w.launch.status, 'done'); assert.equal(w.launch.setup.placed, 'ok'); assert.equal(w.log.filter((r) => r.action === 'check_placements').length, 1); }
+  const kept = world({ ...inMode('live'), setup: { adset_name: 'x [keeps placements]' }, send: fakeMeta(memoryStore()).send }); await kept.runAll(); assert.equal(kept.launch.status, 'done'); assert.equal(kept.launch.setup.placed, 'left_on'); assert.equal(kept.launch.setup.left_on.length, OFF.length);
+  const deaf = fakeMeta(memoryStore(), { fault: ({ method, q }) => (method === 'GET' && q.fields === 'id,status,targeting' ? 'lost' : null) }), w = world({ ...inMode('live'), send: deaf.send }); await w.runAll(); assert.equal(w.launch.status, 'done'); assert.equal(w.launch.setup.placed, 'unsure'); assert.ok(w.ads.every((a) => a.status === 'checked'));
+});
+test('Meta refusing placements stops the launch and says what to do', async () => { const store = memoryStore(), w = world({ ...inMode('live'), setup: { adset_name: 'x [no placements]' }, send: fakeMeta(store).send }); await w.runAll(); assert.equal(w.launch.status, 'failed'); assert.match(w.launch.last_error, /Settings, Placements/); assert.equal((await store.list('ad')).length, 0); });
+test('a running launch keeps the placements it was approved with', async () => { const store = memoryStore(), w = world({ ...inMode('live'), setup: { who: { placements_off: ['facebook:search'] } }, send: fakeMeta(store).send }); await w.runAll(); const t = (await store.list('adset'))[0].data.targeting; assert.ok(t.facebook_positions.includes('marketplace') && !t.facebook_positions.includes('search')); });
+test('the tall file only goes to spots that are on', () => { const ad = { name: 'x', link: 'https://a.co/x', copy: { primaries: ['a'], headlines: ['b'], descriptions: [] } }, m = { kind: 'image', feed: { hash: '1' }, story: { hash: '2' } }, rule = (off) => creative(ad, m, { page_id: '1', placements_off: off }, 't').asset_feed_spec.asset_customization_rules[0].customization_spec; assert.deepEqual(rule(['facebook:facebook_reels']), { publisher_platforms: ['facebook', 'instagram'], facebook_positions: ['story'], instagram_positions: ['reels', 'story'].sort().reverse() }); assert.deepEqual(rule(['instagram:reels', 'instagram:story']).publisher_platforms, ['facebook']); assert.equal(tallSpec(PLACES.map((p) => p.id)), null); });
+test('reading placements back uses what Meta really shows', () => { assert.deepEqual(stillOn({}, OFF), cleanOff(OFF)); assert.deepEqual(stillOn({ publisher_platforms: ['facebook', 'instagram', 'whatsapp'], facebook_positions: ['feed', 'biz_disco_feed'] }, OFF), []); assert.deepEqual(stillOn({ publisher_platforms: ['facebook'], facebook_positions: ['feed'], effective_facebook_positions: ['feed', 'marketplace'] }, OFF), ['facebook:marketplace']); });

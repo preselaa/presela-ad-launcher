@@ -1,5 +1,6 @@
 // Builds exactly what is sent to Meta. Plain functions, no network. Everything that can run is PAUSED.
 import { allOff } from './enhancements.js';
+import { placementSpec, tallSpec } from './placements.js';
 const ZERO_DECIMAL = ['CLP', 'COP', 'CRC', 'HUF', 'ISK', 'IDR', 'JPY', 'KRW', 'PYG', 'TWD', 'VND'];
 export const minor = (amount, currency = 'USD') => Math.round(Number(amount) * (ZERO_DECIMAL.includes(currency) ? 1 : 100));
 export const major = (amount, currency = 'USD') => Number(amount || 0) / (ZERO_DECIMAL.includes(currency) ? 1 : 100);
@@ -14,8 +15,8 @@ export function adset(setup, s, campaignId, needsBudget) {
   const p = {
     name: setup.adset_name, campaign_id: String(campaignId), status: 'PAUSED', billing_event: 'IMPRESSIONS', optimization_goal: 'OFFSITE_CONVERSIONS',
     promoted_object: { pixel_id: String(s.pixel_id), custom_event_type: 'PURCHASE' }, is_dynamic_creative: false,
-    // advantage_audience 0 keeps the exact ages and countries. No placement list means Meta uses all placements.
-    targeting: { geo_locations: { countries: setup.countries }, age_min: setup.age_min, age_max: setup.age_max, targeting_automation: { advantage_audience: 0 } },
+    // advantage_audience 0 keeps the exact ages and countries. placementSpec sends the placements that are on. With nothing off it sends no list, and Meta uses all of them.
+    targeting: { geo_locations: { countries: setup.countries }, age_min: setup.age_min, age_max: setup.age_max, targeting_automation: { advantage_audience: 0 }, ...placementSpec(s.placements_off) },
   };
   if (needsBudget) { p.daily_budget = minor(setup.budget, s.currency); p.bid_strategy = 'LOWEST_COST_WITHOUT_CAP'; }
   if (setup.start_time) p.start_time = setup.start_time;
@@ -34,7 +35,7 @@ export function creative(ad, media, s, tag) {
   const who = { page_id: String(s.page_id) }; if (s.instagram_id) who.instagram_user_id = String(s.instagram_id);
 
   if (media.story) {
-    // Rule 1 sends the tall file to stories and reels. Rule 2 has no limits, so the feed file goes everywhere else.
+    // Rule 1 sends the tall file to stories and reels, but only the ones that are on. Rule 2 has no limits, so the feed file goes everywhere else.
     const both = [{ name: 'feed' }, { name: 'story' }], key = video ? 'video_label' : 'image_label';
     const asset = (m, name) => (video ? { video_id: m.video_id, thumbnail_url: m.thumb, adlabels: [{ name }] } : { hash: m.hash, adlabels: [{ name }] });
     const rule = (name, spec, priority) => ({ customization_spec: spec, [key]: { name: `${name}_media` }, body_label: { name }, title_label: { name }, priority });
@@ -44,7 +45,7 @@ export function creative(ad, media, s, tag) {
       [video ? 'videos' : 'images']: [asset(media.feed, 'feed_media'), asset(media.story, 'story_media')],
       bodies: bodies.map((text) => ({ text, adlabels: both })), titles: titles.map((text) => ({ text, adlabels: both })), descriptions: [{ text: descriptions[0] || ' ' }],
       asset_customization_rules: [
-        rule('story', { publisher_platforms: ['facebook', 'instagram'], facebook_positions: ['story', 'facebook_reels'], instagram_positions: ['story', 'reels'] }, 1),
+        rule('story', tallSpec(s.placements_off) || tallSpec([]), 1),
         rule('feed', {}, 2),
       ],
     };

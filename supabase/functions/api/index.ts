@@ -7,6 +7,7 @@ import { hashCode, mailReady, newCode, sendCode } from './mail.js';
 import { makeMeta, NEEDS } from './meta.js';
 import { readCountries } from './names.js';
 import { major } from './payloads.js';
+import { cleanOff } from './placements.js';
 import { CHANNEL, onChannel, productOf, readProduct, shopifyReady } from './shop.js';
 import { connectFor, every, keyFor, makeStore, workFor } from './store.js';
 
@@ -127,7 +128,7 @@ const after: Record<string, (b: any, u: Who) => Promise<unknown>> = {
     const run = async (mode: string) => {
       const m = await client(u, s, mode), one = async (label: string, p: Promise<any>, pick: (d: any) => any) => { try { const d = await p; return { label, ...pick(d) }; } catch (e) { return { label, ok: false, text: plain(e) }; } };
       const find = (key: string, name: string, id: string) => (d: any) => { const list = (d.data || []).map((x: any) => ({ id: String(x.id), name: x[name] })), hit = list.find((x: any) => x.id === id); return { key, list, ok: !!hit, id: hit?.id, name: hit?.name, text: hit ? hit.name : list.length ? 'Pick one below.' : `None found. In Meta, give the system user access to the ${({ page: 'Page', instagram: 'Instagram account', pixel: 'pixel (it is under Datasets)' } as any)[key]}.` }; };
-      const out = [await one('Ad account', m.account(), (d) => ({ key: 'ad_account', ok: d.account_status === 1, id: s.ad_account_id, name: d.name, currency: d.currency, text: d.account_status === 1 ? d.name : `${d.name}: Meta says this account is not active (status ${d.account_status}).` })), await one('Facebook Page', m.pages(), find('page', 'name', s.page_id)), await one('Instagram', m.instagrams(s.page_id), find('instagram', 'username', s.instagram_id)), await one('Pixel', m.pixels(), find('pixel', 'name', s.pixel_id))];
+      const out = [await one('Ad account', m.account(), (d) => ({ key: 'ad_account', ok: d.account_status === 1, id: s.ad_account_id, name: d.name, currency: d.currency, timezone: d.timezone_name, text: d.account_status === 1 ? d.name : `${d.name}: Meta says this account is not active (status ${d.account_status}).` })), await one('Facebook Page', m.pages(), find('page', 'name', s.page_id)), await one('Instagram', m.instagrams(s.page_id), find('instagram', 'username', s.instagram_id)), await one('Pixel', m.pixels(), find('pixel', 'name', s.pixel_id))];
       const bad = out.filter((x: any) => !x.ok);
       if (mode === 'live' && bad.length) try {
         const miss: string[] = await m.missing();
@@ -137,12 +138,17 @@ const after: Record<string, (b: any, u: Who) => Promise<unknown>> = {
       return out;
     };
     const live = !!(await tokenFor(u, s)), parts: any[] = await run(live ? 'live' : 'practice');
-    if (live) { const p: any = { account_checked_at: parts.every((x) => x.ok) ? new Date().toISOString() : null }; for (const x of parts) if (x.ok) { p[`${x.key}_name`] = x.name; if (x.currency) p.currency = x.currency; } must(await db.from('settings').update(p).eq('user_id', u.id)); }
+    if (live) { const p: any = { account_checked_at: parts.every((x) => x.ok) ? new Date().toISOString() : null }; for (const x of parts) if (x.ok) { p[`${x.key}_name`] = x.name; if (x.currency) p.currency = x.currency; if (x.timezone) p.timezone = str(x.timezone, 60); } must(await db.from('settings').update(p).eq('user_id', u.id)); }
     return { real: live, parts };
   },
   save_ids: async (b, u) => {
-    const s = await mine(u), p: any = {}; for (const [k, n] of [['ad_account_id', 'ad_account_name'], ['page_id', 'page_name'], ['instagram_id', 'instagram_name'], ['pixel_id', 'pixel_name']]) if (k in b) { const v = str(b[k], 40).replace(/^act_/, ''); if (v && !/^\d{5,25}$/.test(v)) throw new Say('These are numbers only. Copy the number again.'); if ((v || null) !== s[k]) { p[k] = v || null; p[n] = null; p.account_checked_at = null; if (s.mode === 'live') p.mode = 'practice'; } }
+    const s = await mine(u), p: any = {}; for (const [k, n] of [['ad_account_id', 'ad_account_name'], ['page_id', 'page_name'], ['instagram_id', 'instagram_name'], ['pixel_id', 'pixel_name']]) if (k in b) { const v = str(b[k], 40).replace(/^act_/, ''); if (v && !/^\d{5,25}$/.test(v)) throw new Say('These are numbers only. Copy the number again.'); if ((v || null) !== s[k]) { p[k] = v || null; p[n] = null; if (k === 'ad_account_id') p.timezone = null; p.account_checked_at = null; if (s.mode === 'live') p.mode = 'practice'; } }
     if (Object.keys(p).length) { const r = await db.from('settings').update(p).eq('user_id', u.id); if (r.error?.code === '23505') throw new Say('You already saved that ad account. Switch to it in the list instead.'); must(r); } return { ok: true, back_to_practice: p.mode === 'practice' };
+  },
+  // The ad account's own time zone. Read from Meta once, then saved. Without a key there is none, and the screen uses the computer's.
+  zone: async (_b, u) => {
+    const s = await mine(u); if (s.timezone || !s.ad_account_id || !(await tokenFor(u, s))) return { timezone: s.timezone || null };
+    try { const d: any = await (await client(u, s, 'live')).account(), timezone = str(d.timezone_name, 60) || null; if (timezone) must(await db.from('settings').update({ timezone }).eq('user_id', u.id).eq('ad_account_id', s.ad_account_id)); return { timezone }; } catch (e) { if (['MetaError', 'Blocked', 'Say', 'Error'].includes((e as Error).name)) return { timezone: null }; throw e; }
   },
   set_mode: async (b, u) => {
     if (b.mode === 'practice') { must(await db.from('settings').update({ mode: 'practice' }).eq('user_id', u.id)); return { ok: true }; }
@@ -192,7 +198,7 @@ const after: Record<string, (b: any, u: Who) => Promise<unknown>> = {
     if (!canLaunch(j.checks)) throw new Say('Fix the red items first.', 409, { checks: j.checks });
     if (j.target !== 'new_campaign' && b.confirm_existing !== true) throw new Say('Confirm the warning about existing campaigns first.');
     if (j.s.queue_stopped) throw new Say('The queue is stopped. Open Launched Ads, read why, and press Resume first.');
-    const id = must(await db.rpc('srv_make_launch', { p_launch: { user_id: u.id, name: str(b.name, 200) || j.setup.campaign_name, mode: j.s.mode, target: j.target, setup: { ...j.setup, who: Object.fromEntries(['account_id', 'ad_account_name', 'page_id', 'page_name', 'instagram_id', 'instagram_name', 'pixel_id', 'pixel_name', 'currency', 'link_tags'].map((k) => [k, j.s[k]])) }, draft: b.draft && JSON.stringify(b.draft).length < 900000 ? b.draft : {}, checks: j.checks, ad_account_id: j.s.ad_account_id, campaign_id: j.campaign_id, adset_id: j.adset_id }, p_ads: j.ads }));
+    const id = must(await db.rpc('srv_make_launch', { p_launch: { user_id: u.id, name: str(b.name, 200) || j.setup.campaign_name, mode: j.s.mode, target: j.target, setup: { ...j.setup, who: { placements_off: cleanOff(j.s.placements_off), ...Object.fromEntries(['account_id', 'ad_account_name', 'page_id', 'page_name', 'instagram_id', 'instagram_name', 'pixel_id', 'pixel_name', 'currency', 'link_tags', 'timezone'].map((k) => [k, j.s[k]])) } }, draft: b.draft && JSON.stringify(b.draft).length < 900000 ? b.draft : {}, checks: j.checks, ad_account_id: j.s.ad_account_id, campaign_id: j.campaign_id, adset_id: j.adset_id }, p_ads: j.ads }));
     go(u); return { id };
   },
   retry: async (b, u) => {

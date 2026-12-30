@@ -1,5 +1,6 @@
 // The checks before a launch. Plain functions. The engine gathers the facts, this file judges them.
 // level: stop = red, the launch is refused. warn = yellow. ok = green.
+import { cleanOff, labels, tallSpec } from './placements.js';
 import { CHANNEL } from './shop.js';
 export const LIMITS = { image: { types: ['image/jpeg', 'image/png'], bytes: 20 * 1024 * 1024, side: 500 }, video: { types: ['video/mp4', 'video/quicktime'], bytes: 50 * 1024 * 1024, min: 1, max: 14400 } };
 export const pricesIn = (t) => [...String(t || '').matchAll(/\$\s?(\d{1,3}(?:,\d{3})+|\d+)(\.\d{2})?(?!\d)/g)].map((m) => ({ text: m[0].replace(/\s/g, ''), value: Number(m[1].replace(/,/g, '') + (m[2] || '')), whole: !m[2] }));
@@ -8,6 +9,7 @@ export const priceMatches = (p, allowed) => allowed.some((a) => Math.abs(a - p.v
 const SPY = /adverthunt|foreplay|ad_?spy|bigspy|minea|pipiads|snaptik|ssstik|savefrom|ad[-_ ]?library/i;
 const allText = (ad) => [...ad.copy.primaries, ...ad.copy.headlines, ...ad.copy.descriptions];
 const list = (n, max = 6) => (n.length > max ? `ads ${n.slice(0, max).join(', ')} and ${n.length - max} more` : `ad${n.length > 1 ? 's' : ''} ${n.join(', ')}`);
+const SAMPLE = /^https?:\/\/(www\.)?example\.(com|org|net)(\/|$)/i;
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** facts: { ads, files, setup, settings, stores: {link: {ok, why, prices, in_stock, shop, channel}}, usedFiles:Set, usedCopy:Set, budget, left_today, connected } */
@@ -27,22 +29,30 @@ export function runChecks({ ads, files, setup, settings: s, stores, products = [
   if (target !== 'existing_adset' && (setup.bad_countries?.length || (setup.countries && !setup.countries.length))) add('country', 'stop', 'Countries', setup.bad_countries?.length ? `“${setup.bad_countries.join('”, “')}” is not a country this app knows. Use names or two letters, like US, CA.` : 'Type at least one country.');
 
   group('words', 'Text on every ad', 'Every ad has primary text and a headline.', (a) => [!a.copy.primaries.length && 'No primary text', !a.copy.headlines.length && 'No headline', !a.name.trim() && 'No name', a.copy.primaries.some((t) => t.length > 1024) && 'A primary text is over 1,024 letters', [...a.copy.headlines, ...a.copy.descriptions].some((t) => t.length > 255) && 'A headline or description is over 255 letters'].filter(Boolean));
-  group('link', 'Product link opens and is in stock', 'Every link opens, and the product is in stock.', (a) => { const x = stores[a.link]; return !a.link ? 'No link' : !x ? 'The link was not checked' : !x.ok ? x.why : x.in_stock === false ? 'The product is sold out' : null; });
+  group('link', 'Product link opens and is in stock', 'Every link opens, and the product is in stock.', (a) => { const x = stores[a.link]; return !a.link ? 'No link. Every ad needs one' : SAMPLE.test(a.link) ? 'This is a sample link, not your product' : !x ? 'The link was not checked' : !x.ok ? x.why : x.in_stock === false ? 'The product is sold out' : null; });
   group('price', 'Prices match the store', 'Every price in the copy matches.', (a) => {
     const x = stores[a.link], extra = pricesIn((products.find((p) => p.id === a.product_id)?.other_prices || '').replace(/(^|[\s,])(?=\d)/g, '$1$')).map((p) => p.value), found = allText(a).flatMap(pricesIn); if (!found.length || (x && !x.ok)) return null;
     const allowed = [...(x?.prices || []), ...extra]; if (!allowed.length) return 'The copy has a price, but the store’s price could not be read';
     const bad = [...new Set(found.filter((p) => !priceMatches(p, allowed)).map((p) => p.text))]; return bad.length ? `${bad.join(', ')} is not a price on the product page` : null;
   });
   // Shopify is asked directly. "off" stops the launch. When it can't be asked, that is a warning, because the ads are paused anyway.
-  const chan = (a) => { const x = stores[a.link]; return x?.ok && x.shop === 'shopify' ? x.channel || 'user' : 'on'; }, C = 'On the Facebook & Instagram sales channel';
+  const chan = (a) => { const x = stores[a.link]; return !x?.ok ? null : x.shop === 'shopify' ? x.channel || 'user' : 'notshop'; }, C = 'On the Facebook & Instagram sales channel';
   if (ads.some((a) => chan(a) === 'off')) group('channel', C, '', (a) => chan(a) === 'off' && CHANNEL.off);
-  if (ads.some((a) => !['on', 'off'].includes(chan(a)))) group('channel', C, '', (a) => !['on', 'off'].includes(chan(a)) && CHANNEL[chan(a)], 'warn');
+  const vague = (a) => chan(a) && !['on', 'off'].includes(chan(a)); if (ads.some(vague)) group('channel', C, '', (a) => vague(a) && CHANNEL[chan(a)], 'warn');
   if (ads.every((a) => chan(a) === 'on')) add('channel', 'ok', C, 'Every product is on the channel.');
   group('files', 'Files Meta accepts', 'Every image and video is the right type and size.', (a) => {
     const f = files[a.feed_file], t = files[a.story_file]; if ((a.feed_file && !f) || (a.story_file && !t)) return 'A file did not finish uploading. Remove it and add it again'; if (!f && !t) return 'No image or video'; const why = [];
     for (const x of [f, t].filter(Boolean)) { const l = LIMITS[x.kind]; if (x.cleared_at) why.push('The file was cleared to save space. Add it again'); if (!l || !l.types.includes(x.mime)) why.push(`${x.name}: use JPG, PNG, MP4 or MOV`); else if (x.size > l.bytes) why.push(`${x.name}: over ${l.bytes / 1048576} MB`); if (x.kind === 'image' && x.width && Math.min(x.width, x.height) < l.side) why.push(`${x.name}: too small, at least 500 pixels each way`); if (x.kind === 'video' && x.seconds && (x.seconds < l.min || x.seconds > l.max)) why.push(`${x.name}: wrong length`); }
     if (f && t && f.kind !== t.kind) why.push('The feed and story files must both be images or both be videos'); return why;
   });
+  const off = cleanOff(s.placements_off);
+  if (target === 'existing_adset') add('places', 'ok', 'Placements', 'The ad set you picked keeps its own placements.');
+  else {
+    add('places', 'ok', 'Placements', off.length ? `Off: ${labels(off).join(', ')}.` : 'Every placement is on.');
+    if (!tallSpec(off) && ads.some((a) => a.feed_file && a.story_file)) group('tall', 'Story files', '', (a) => a.feed_file && a.story_file && 'Stories and Reels are all off, so the story file would never show. Turn one on in Settings, Placements, or remove the story file');
+  }
+  const same = new Map(); for (const a of ads) same.set(a.name.trim().toLowerCase(), (same.get(a.name.trim().toLowerCase()) || 0) + 1);
+  if (ads.some((a) => a.name.trim() && same.get(a.name.trim().toLowerCase()) > 1)) group('twins', 'Names', '', (a) => a.name.trim() && same.get(a.name.trim().toLowerCase()) > 1 && `More than one ad is called “${a.name.trim()}”, so you can’t tell them apart in Ads Manager`, 'warn');
   // Meta takes only one description when an ad has a feed file and a story file.
   if (ads.some((a) => a.feed_file && a.story_file && a.copy.descriptions.length > 1)) group('onedesc', 'One description on paired ads', '', (a) => a.feed_file && a.story_file && a.copy.descriptions.length > 1 && 'Meta allows one description when an ad has a feed file and a story file. Only the first one is used', 'warn');
   if (ads.some((a) => [a.feed_file, a.story_file].some((i) => SPY.test(files[i]?.name || '')))) group('spy', 'Files from other brands', '', (a) => [a.feed_file, a.story_file].some((i) => SPY.test(files[i]?.name || '')) && 'The file name looks like an ad saved from another brand. Using it without their OK can get ads taken down and accounts restricted', 'warn');

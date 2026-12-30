@@ -50,6 +50,15 @@ export function fakeMeta(store, { fault = () => null, maxPoints = Infinity, now 
       const c = await store.get(q.campaign_id); if (c?.kind !== 'campaign') return say('That campaign does not exist.');
       const own = c.data.daily_budget !== undefined; if (own === (q.daily_budget !== undefined)) return say(own ? 'The budget is already on the campaign.' : 'The ad set needs a budget.');
       if (!q.promoted_object?.pixel_id || !q.targeting?.geo_locations?.countries?.length || q.targeting.targeting_automation?.advantage_audience === undefined) return say('The ad set is missing the pixel, country or audience choice.');
+      const t = q.targeting, on = t.publisher_platforms, fb = t.facebook_positions || [], ig = t.instagram_positions || [];
+      if (on) {
+        if (ig.includes('explore') || t.messenger_positions) return say('This placement is no longer available.');
+        if (on.includes('threads') && !ig.includes('stream')) return say('Threads needs the Instagram feed placement.');
+        if (on.length === 1 && on[0] === 'audience_network') return say('Audience Network can’t be the only placement.');
+        if (!fb.includes('feed') && fb.some((x) => ['marketplace', 'search', 'profile_feed', 'notification'].includes(x))) return say('These placements need the Facebook feed placement.');
+        if (/\[no placements\]/i.test(q.name)) return say('Placement selection is not available for this objective.');
+        if (/\[keeps placements\]/i.test(q.name)) for (const k of Object.keys(t)) if (k === 'publisher_platforms' || k.endsWith('_positions')) delete t[k];
+      }
       return make('adset', q.campaign_id, { ...q, account_id: account, effective_status: q.status });
     }
     if (edge === 'adcreatives') {

@@ -106,6 +106,8 @@ export function makeMeta({ token, account, ours = new Set(), existing = false, s
     campaign: (cid) => call('read_campaign', 'GET', String(cid), { fields: 'id,name,status,objective,daily_budget,lifetime_budget,account_id' }),
     adsets: (cid) => call('read_adsets', 'GET', `${cid}/adsets`, { fields: 'id,name,status,effective_status,daily_budget,lifetime_budget,created_time', limit: 100 }),
     adset: (sid) => call('read_adset', 'GET', String(sid), { fields: 'id,name,status,campaign_id,account_id,is_dynamic_creative' }),
+    // Which placements an ad set really has, to compare with what was asked.
+    adsetPlaces: (sid) => call('check_placements', 'GET', String(sid), { fields: 'id,status,targeting' }),
     adsIn: (sid) => call('find_ad', 'GET', `${sid}/ads`, { fields: 'id,name,creative{id}', limit: 200 }),
     videos: () => call('find_video', 'GET', `${act}/advideos`, { fields: 'id,title', limit: 50 }),
     video: (vid) => call('read_video', 'GET', String(vid), { fields: 'status,picture,thumbnails{uri,is_preferred}' }),

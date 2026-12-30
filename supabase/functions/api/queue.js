@@ -3,6 +3,7 @@
 import { classify, plain } from './errors.js';
 import { readBack } from './enhancements.js';
 import * as build from './payloads.js';
+import { cleanOff, labels, stillOn } from './placements.js';
 
 const WINDOW = 5 * 60000, tag = (id) => String(id).replace(/-/g, '').slice(0, 8);
 class Stop extends Error {}
@@ -27,7 +28,7 @@ export async function runQueue({ user, store, connect, now = Date.now, sleep = (
     if (live && room() < 4) { await store.saveLaunch(l.id, { note: 'Going slow on purpose, to keep your ad account safe.' }); return 'speed'; }
     if (live && !lastWrite) lastWrite = (await store.lastWrite(user)) || 0;
     // The Page, Instagram, pixel, currency and tags this launch was approved with. Switching to another ad account later never changes them.
-    const who = { ...s, ...(l.setup.who || {}) };
+    const who = { ...s, ...(l.setup.who || {}) }; if (l.target === 'existing_adset') who.placements_off = [];
     let slow = 0, currentAd = null;
     const meta = await connect(l, s, {
       wait: async () => { if (!live) return; const left = lastWrite + s.pace_seconds * 1000 - now(); if (left > 0) await sleep(left); lastWrite = now(); },
@@ -37,6 +38,7 @@ export async function runQueue({ user, store, connect, now = Date.now, sleep = (
     try {
       if (!meta) { await store.saveLaunch(l.id, { status: 'failed', last_error: 'Facebook is not connected yet. Finish Settings, then press Retry.' }); continue; }
       if (!l.campaign_id || !l.adset_id) await launchStep(l, who, meta);
+      else if (l.made_adset && !l.setup.placed && cleanOff(who.placements_off).length) await placeStep(l, who, meta);
       else {
         const { ad, wait, left } = await store.nextAd(l.id, now());
         if (!ad) { await store.saveLaunch(l.id, left ? { next_at: new Date(wait).toISOString() } : { status: 'done', note: null, finished_at: new Date(now()).toISOString() }); continue; }
@@ -46,6 +48,17 @@ export async function runQueue({ user, store, connect, now = Date.now, sleep = (
       }
     } catch (e) { if (e instanceof Stop) return 'stopped'; throw e; }
     if (live && slow) { await store.saveLaunch(l.id, { note: 'Meta asked us to slow down. Carrying on soon.', next_at: new Date(now() + slow * 1000).toISOString() }); return 'speed'; }
+  }
+
+  /** Reads the new ad set back once. Meta is taking placement choices away from some ad accounts, so "sent" does not mean "done". Everything is paused, so this only tells the user. */
+  async function placeStep(l, s, meta) {
+    let left = null;
+    try { left = stillOn((await meta.adsetPlaces(l.adset_id)).targeting, s.placements_off); } catch (e) {
+      if (!['MetaError', 'Blocked'].includes(e.name)) throw e; const k = classify(e);
+      if (['rate', 'permission', 'restricted'].includes(k)) { await store.saveLaunch(l.id, { last_error: plain(e) }); await stopAll(plain(e)); }
+      if (k === 'lost' && l.tries < 2) return store.saveLaunch(l.id, { tries: l.tries + 1, next_at: new Date(now() + 60000 * (l.tries + 1)).toISOString() });
+    }
+    await store.saveLaunch(l.id, { setup: { ...l.setup, placed: !left ? 'unsure' : left.length ? 'left_on' : 'ok', left_on: labels(left || []) }, tries: 0, next_at: null });
   }
 
   /** Makes the campaign, then the ad set. If an answer got lost, it looks for the thing first instead of making another. */
@@ -65,7 +78,8 @@ export async function runQueue({ user, store, connect, now = Date.now, sleep = (
       const k = classify(e); if (!e.name || !['MetaError', 'Blocked'].includes(e.name)) throw e;
       if (['rate', 'permission', 'restricted'].includes(k)) { await store.saveLaunch(l.id, { pending: null, last_error: plain(e) }); await stopAll(plain(e)); }
       if (k === 'lost' && l.tries < 2) return store.saveLaunch(l.id, { tries: l.tries + 1, next_at: new Date(now() + 60000 * (l.tries + 1)).toISOString() });
-      await store.saveLaunch(l.id, { status: 'failed', pending: k === 'lost' ? kind : null, last_error: plain(e), tries: 0 });
+      const spot = kind === 'adset' && cleanOff(s.placements_off).length && /placement|publisher_platform|_positions/i.test(`${e.title} ${e.raw} ${e.userMsg}`) ? ' This is about placements. If Meta no longer lets this ad account pick them, turn them all on in Settings, Placements. Then press Copy This Launch and launch again.' : '';
+      await store.saveLaunch(l.id, { status: 'failed', pending: k === 'lost' ? kind : null, last_error: plain(e) + spot, tries: 0 });
     }
   }
 

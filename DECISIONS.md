@@ -23,7 +23,7 @@ Choices made while building, Dec 30, 2026. The rule was: pick the safest one.
 16. **The owner's details are in the database, not in the code.** They fill in when the invited email signs up.
 
 ## Launches
-17. **Audience is exact.** Meta's own audience expansion is off, so country and ages are what you typed. Placements are automatic.
+17. **Audience is exact.** Meta's own audience expansion is off, so country and ages are what you typed. Placements: see 37.
 18. **Pixel event is Purchase, button is Shop now, 18 to 65+, US**, unless changed.
 19. **"Used before" only knows launches from this app**, not older ads in the account.
 20. **The sales channel check asks Shopify.** A product that is off the channel stops the launch. If the keys are missing or Shopify does not answer, it is a yellow warning and not a stop, because the ads are paused anyway.
@@ -45,5 +45,13 @@ Choices made while building, Dec 30, 2026. The rule was: pick the safest one.
 32. **Files named by ad-spy tools get a yellow warning.** Using another brand's ad without permission is a common reason for a restriction.
 33. **Limits and the stopped queue are per user, not per ad account.** If Meta restricts one account, everything waits until Resume.
 34. **The ad rows have no heading row.** Each box has its own label instead, so it reads the same at every width.
-35. **"From box 3" stays visible, and only the "+ Add" words hide** until the box is hovered or clicked. Otherwise a grey text could look typed in.
+35. **"From box 4" stays visible, and only the "+ Add" words hide** until the box is hovered or clicked. Otherwise a grey text could look typed in.
 36. **The channel check only answers for the store the keys belong to.** Another store can have a product with the same name.
+37. **Six placements are off by default:** Marketplace, in-stream videos, ads on Facebook Reels, Threads, apps and sites, and rewarded videos. These are the ones the owner already turns off by hand. The rest stay on. Settings > Placements changes them for every new ad set.
+38. **The app does not touch the account-wide placement controls in Meta.** They would also change campaigns that are already running.
+39. **If Meta leaves a placement on, the ads are still made, with a clear yellow warning.** They are paused, so nothing is spent before the owner looks.
+40. **Facebook feed can't be turned off.** Meta refuses most of the others without it.
+41. **A start time is in the ad account's time zone,** like in Ads Manager, not the computer's.
+42. **Typing an hour sets the minutes to 00.** In Ads Manager the minutes stay. The owner asked for 4 to mean 4:00 exactly. AM or PM stays as it was, and an empty box starts at AM.
+43. **No link, no launch window.** The button goes to the link box instead. The engine refuses it too.
+44. **Two ads with the same name get a yellow warning,** not a stop.
