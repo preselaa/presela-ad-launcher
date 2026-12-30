@@ -105,3 +105,21 @@ test('creative has the link tags, one text or many', () => {
   const many = creative({ ...ad, copy: { primaries: ['a', 'a', 'c'], headlines: ['b'], descriptions: ['d', 'e'] } }, m, s, 't'); assert.equal(many.asset_feed_spec.optimization_type, 'DEGREES_OF_FREEDOM'); assert.equal(many.asset_feed_spec.bodies.length, 2);
 });
 test('restricted accounts are recognized by words too', () => { assert.equal(classify({ name: 'MetaError', code: 100, raw: 'Your ad account has been disabled' }), 'restricted'); assert.equal(classify({ name: 'MetaError', code: 100, raw: 'Invalid parameter' }), 'rejected'); });
+
+test('the Instagram account is found on the ad account or on the Page, by its user id', async () => {
+  const page = { id: '555', instagram_business_account: { id: '17840000000000001', username: 'shop' } };
+  const look = async (connected, onPage, pageFails) => {
+    const asked = [];
+    const send = async (url) => {
+      const path = new URL(url).pathname.replace('/v27.0/', ''); asked.push(path);
+      const body = path.endsWith('connected_instagram_accounts') ? { data: connected } : pageFails ? { error: { code: 100, message: 'no' } } : onPage;
+      return new Response(JSON.stringify(body), { status: body.error ? 400 : 200 });
+    };
+    return { asked, found: (await makeMeta({ token: 't', account: ACCOUNT, send }).instagrams('555')).data.map((x) => x.id) };
+  };
+  const only = await look([], page);
+  assert.deepEqual(only.found, ['17840000000000001']); assert.deepEqual(only.asked, [`act_${ACCOUNT}/connected_instagram_accounts`, '555']);
+  assert.deepEqual((await look([page.instagram_business_account], page)).found, ['17840000000000001']);
+  assert.deepEqual((await look([{ id: '2', username: 'a' }], { id: '555' }, true)).found, ['2']);
+  await assert.rejects(look([], {}, true));
+});

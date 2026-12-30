@@ -105,7 +105,7 @@ pg_cron, every minute --> worker --> queue.js --> guard() in meta.js --> Meta, o
 - `asset_feed_spec: { audios: [] }` on a plain image ad (last line of `creative()` in `payloads.js`).
 - A feature name Meta no longer knows (`enhancements.js`). The error names it. Remove it there.
 - The empty second placement rule, and `facebook_reels` in the first one.
-- Whether `promote_pages`, `instagram_accounts` and `adspixels` show the right things for the system user.
+- Whether `promote_pages`, `connected_instagram_accounts` (plus the Page's `instagram_business_account`) and `adspixels` show the right things for the system user.
 
 ## 9. Secrets (Supabase > Edge Functions > Secrets)
 

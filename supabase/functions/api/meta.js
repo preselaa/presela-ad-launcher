@@ -19,7 +19,7 @@ const CREATE = {
   adcreatives: { fields: ['name', 'object_story_spec', 'asset_feed_spec', 'degrees_of_freedom_spec', 'contextual_multi_ads', 'url_tags'], paused: false },
   ads: { fields: ['name', 'adset_id', 'creative', 'status'], paused: true },
 };
-const READ = [/^act_\d+$/, /^act_\d+\/(instagram_accounts|adspixels|promote_pages|campaigns|advideos)$/, /^\d+$/, /^\d+\/(ads|adsets)$/];
+const READ = [/^act_\d+$/, /^act_\d+\/(connected_instagram_accounts|adspixels|promote_pages|campaigns|advideos)$/, /^\d+$/, /^\d+\/(ads|adsets)$/];
 const READ_FIELDS = ['fields', 'limit', 'after', 'effective_status'];
 
 /** The lock. ctx = { account, ours: Set of campaign and ad set ids this app made, existing: true only when the user unlocked it for this launch } */
@@ -84,7 +84,18 @@ export function makeMeta({ token, account, ours = new Set(), existing = false, s
     // reads
     account: () => call('read_account', 'GET', act, { fields: 'name,account_status,disable_reason,currency,timezone_name' }),
     pages: () => call('read_pages', 'GET', `${act}/promote_pages`, { fields: 'id,name', limit: 100 }),
-    instagrams: () => call('read_instagram', 'GET', `${act}/instagram_accounts`, { fields: 'id,username', limit: 100 }),
+    // Ads need the Instagram user id. Meta's older /instagram_accounts list does not give it (it can come back empty),
+    // so ask for the accounts connected to the ad account, and also for the one linked to the chosen Page.
+    instagrams: async (pageId) => {
+      let list = [], failed = null;
+      try { list = (await call('read_instagram', 'GET', `${act}/connected_instagram_accounts`, { fields: 'id,username', limit: 100 })).data || []; } catch (e) { failed = e; }
+      if (pageId) try {
+        const ig = (await call('read_page_instagram', 'GET', String(pageId), { fields: 'instagram_business_account{id,username}' }))?.instagram_business_account;
+        if (ig?.id && !list.some((x) => String(x.id) === String(ig.id))) list = [...list, ig];
+      } catch (e) { failed ||= e; }
+      if (!list.length && failed) throw failed;
+      return { data: list };
+    },
     pixels: () => call('read_pixels', 'GET', `${act}/adspixels`, { fields: 'id,name', limit: 100 }),
     campaigns: () => call('read_campaigns', 'GET', `${act}/campaigns`, { fields: 'id,name,status,effective_status,objective,daily_budget,lifetime_budget,created_time', limit: 100 }),
     campaign: (cid) => call('read_campaign', 'GET', String(cid), { fields: 'id,name,status,objective,daily_budget,lifetime_budget,account_id' }),

@@ -23,11 +23,12 @@ export function fakeMeta(store, { fault = () => null, maxPoints = Infinity, now 
       if (act && !act[2]) return { id: `act_${act[1]}`, name: names.account || 'Practice ad account', account_status: 1, disable_reason: 0, currency: 'USD', timezone_name: 'America/Los_Angeles' };
       if (act) {
         if (act[2] === 'promote_pages') return { data: [{ id: names.page_id || '100000000000002', name: names.page || 'Practice Page' }] };
-        if (act[2] === 'instagram_accounts') return { data: [{ id: names.instagram_id || '100000000000003', username: names.instagram || 'practice_instagram' }] };
+        if (act[2] === 'connected_instagram_accounts') return { data: [{ id: names.instagram_id || '100000000000003', username: names.instagram || 'practice_instagram' }] };
         if (act[2] === 'adspixels') return { data: [{ id: names.pixel_id || '100000000000004', name: names.pixel || 'Practice Pixel' }] };
         const kind = { campaigns: 'campaign', advideos: 'video' }[act[2]]; return kind ? { data: (await store.list(kind, act[1])).map((o) => ({ id: o.id, ...o.data })) } : err(100, 'Unknown path');
       }
       const [id, edge] = path.split('/');
+      if (!edge && String(q.fields || '').startsWith('instagram_business_account')) return { id };
       const o = await store.get(id); if (!o) return err(100, `Unsupported get request. Object with ID '${id}' does not exist`, { error_subcode: 33 });
       if (edge === 'adsets') return { data: (await store.list('adset', id)).map((x) => ({ id: x.id, ...x.data })) };
       if (edge === 'ads') return { data: (await store.list('ad', id)).map((x) => ({ id: x.id, name: x.data.name, creative: x.data.creative })) };
