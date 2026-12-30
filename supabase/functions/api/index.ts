@@ -4,9 +4,11 @@ import { canLaunch, runChecks } from './checks.js';
 import { download, listFolder, sniff, typeOf } from './drive.js';
 import { classify, plain } from './errors.js';
 import { hashCode, mailReady, newCode, sendCode } from './mail.js';
+import { makeMeta, NEEDS } from './meta.js';
+import { readCountries } from './names.js';
 import { major } from './payloads.js';
 import { onChannel, readProduct } from './shop.js';
-import { connectFor, makeStore, workFor } from './store.js';
+import { connectFor, every, keyFor, makeStore, workFor } from './store.js';
 
 const env = (k: string) => Deno.env.get(k) || '';
 const URL_ = env('SUPABASE_URL'), SERVICE = env('SUPABASE_SERVICE_ROLE_KEY'), ANON = env('SUPABASE_ANON_KEY');
@@ -33,13 +35,14 @@ async function who(req: Request): Promise<Who> {
   return { id: data.user.id, email: data.user.email!, session: c.session_id, aal: c.aal, jwt, step };
 }
 const apps = async (u: Who) => must(await db.auth.admin.mfa.listFactors({ userId: u.id })).factors.filter((f: any) => f.factor_type === 'totp' && f.status === 'verified').map((f: any) => f.id as string);
-// The saved META_TOKEN belongs to the app's owner. Nobody else can use it.
-const tokenFor = (u: Who) => (u.step.owner ? env('META_TOKEN') : '') || null;
+// Each ad account can have its own key, saved by its user. The META_TOKEN secret belongs to the app's owner, and nobody else can use it.
+const shared = (u: Who) => (u.step.owner ? env('META_TOKEN') : '') || null;
+const tokenFor = (u: Who, s: any): Promise<string | null> => keyFor(db, u.id, s.account_id, shared(u) as any) as any;
 
 // ---------- what works before the second step ----------
 const LOCKED = 'Too many wrong tries. Wait 15 minutes, then ask for a new code.';
 const before: Record<string, (b: any, u: Who) => Promise<unknown>> = {
-  me: async (_b, u) => ({ email: u.email, passed: u.step.passed, first: u.step.first, app: u.step.apps.length > 0, email_ready: mailReady(env), locked_until: u.step.locked_until, owner: u.step.owner }),
+  me: async (_b, u) => ({ email: u.email, passed: u.step.passed, first: u.step.first, app: u.step.apps.length > 0, email_ready: mailReady(env), locked_until: u.step.locked_until, owner: u.step.owner, shared_key: !!shared(u) }),
   send_code: async (_b, u) => {
     if (!mailReady(env)) throw new Say('Email codes are not set up yet. Use an authenticator app.');
     const code = newCode(), said = must(await db.rpc('srv_new_code', { p_user: u.id, p_session: u.session, p_hash: await hashCode(SERVICE, u.id, u.session, code) })) as string;
@@ -65,9 +68,9 @@ const before: Record<string, (b: any, u: Who) => Promise<unknown>> = {
 // ---------- what needs the second step ----------
 const mine = async (u: Who) => must(await db.from('settings').select('*').eq('user_id', u.id).single()) as any;
 const client = async (u: Who, s: any, mode: string, target?: string) => {
-  if (!s.ad_account_id) throw new Say('Add your ad account number in Settings first.');
-  const m = await connectFor({ db, store, user: u.id, s, mode, token: tokenFor(u), target, hooks: { log: (r: any) => store.log({ ...r, user_id: u.id, mode }) } });
-  if (!m) throw new Say(u.step.owner ? 'Facebook is not connected yet. The META_TOKEN secret is missing in Supabase.' : 'Connecting your own ad account opens after Meta approves this app. Practice mode works now.');
+  if (!s.ad_account_id) throw new Say('Pick your ad account in Settings first.');
+  const m = await connectFor({ db, store, user: u.id, s, mode, token: mode === 'live' ? await tokenFor(u, s) : null, target, hooks: { log: (r: any) => store.log({ ...r, user_id: u.id, mode }) } });
+  if (!m) throw new Say('Facebook is not connected yet. Open Settings, then Ad accounts, and save your Facebook key.');
   return m;
 };
 const tell = async <T>(p: Promise<T>) => { try { return await p; } catch (e) { if (['MetaError', 'Blocked'].includes((e as Error).name)) throw new Say(plain(e), 400, { kind: classify(e) }); throw e; } };
@@ -81,11 +84,13 @@ async function gather(b: any, u: Who) {
   if (!Array.isArray(b.ads)) throw new Say('Nothing to launch.'); if (b.ads.length > 101) b.ads.length = 101;
   const link = (v: unknown) => { let t = str(v, 1000); if (t && !/^https?:\/\//i.test(t)) t = `https://${t}`; try { return t ? new URL(t).href : ''; } catch { return t; } };
   const ads: any[] = await Promise.all((b.ads as any[]).map(async (a: any) => { const copy = { primaries: words(a.primaries, 5, 5000), headlines: words(a.headlines, 5, 500), descriptions: words(a.descriptions, 5, 500), cta: CTA.includes(a.cta) ? a.cta : 'SHOP_NOW' }; return { name: str(a.name, 250), feed_file: isId(a.feed) ? a.feed : null, story_file: isId(a.story) ? a.story : null, product_id: isId(a.product_id) ? a.product_id : null, link: link(a.link), copy, copy_hash: await hash(JSON.stringify([copy.primaries, copy.headlines])) }; }));
-  const countries = words(x.countries, 25, 2).map((c) => c.toUpperCase()).filter((c) => /^[A-Z]{2}$/.test(c)), age = (v: unknown, d: number) => Math.min(65, Math.max(18, Math.round(Number(v) || d))), start = x.start_time && Date.parse(x.start_time);
-  const setup: any = { campaign_name: str(x.campaign_name, 200) || 'New campaign', adset_name: str(x.adset_name, 200) || 'Broad', budget: Math.round((Number(x.budget) || 0) * 100) / 100, budget_on: x.budget_on === 'adset' ? 'adset' : 'campaign', countries: countries.length ? countries : ['US'], age_min: age(x.age_min, 18), age_max: age(x.age_max, 65), start_time: start ? new Date(start).toISOString() : null, click_id: str(b.click_id, 60) };
+  const where = x.countries === undefined ? { codes: ['US'], bad: [] } : readCountries([].concat(x.countries).join(',').slice(0, 1000)), age = (v: unknown, d: number) => Math.min(65, Math.max(18, Math.round(Number(v) || d))), start = x.start_time && Date.parse(x.start_time);
+  const setup: any = { campaign_name: str(x.campaign_name, 200) || 'New campaign', adset_name: str(x.adset_name, 200) || 'Broad', budget: Math.round((Number(x.budget) || 0) * 100) / 100, budget_on: x.budget_on === 'adset' ? 'adset' : 'campaign', countries: where.codes, bad_countries: where.bad, age_min: age(x.age_min, 18), age_max: age(x.age_max, 65), start_time: start ? new Date(start).toISOString() : null, click_id: str(b.click_id, 60) };
   if (setup.age_max < setup.age_min) setup.age_max = setup.age_min;
   return { s, target, ads, setup, products: must(await db.from('products').select('*').eq('user_id', u.id)) as any[] };
 }
+/** True when at least one real ad was made and checked in this ad account. */
+const proven = async (u: Who, account: string) => { const l = (must(await db.from('launches').select('id').eq('user_id', u.id).eq('mode', 'live').eq('ad_account_id', account || '').limit(1000)) as any[]).map((x) => x.id); for (let i = 0; i < l.length; i += 50) if ((must(await db.from('ads').select('id').in('launch_id', l.slice(i, i + 50)).eq('status', 'checked').limit(1)) as any[]).length) return true; return false; };
 async function judge(b: any, u: Who) {
   const g = await gather(b, u), { s, target, ads, setup, products } = g, ids = [...new Set(ads.flatMap((a) => [a.feed_file, a.story_file]).filter(Boolean))] as string[];
   const files: any = {}; if (ids.length) for (const f of must(await db.from('files').select('*').eq('user_id', u.id).in('id', ids)) as any[]) files[f.id] = f;
@@ -105,43 +110,70 @@ async function judge(b: any, u: Who) {
     setup.uses_campaign_budget = Number(c.daily_budget) > 0 || Number(c.lifetime_budget) > 0; setup.campaign_name = c.name; setup.existing_budget = major(c.daily_budget, s.currency) || null;
     if (adset_id) { const a: any = await tell(m.adset(adset_id)); if (String(a.campaign_id) !== campaign_id) throw new Say('That ad set is not in that campaign.'); if (a.is_dynamic_creative) throw new Say('That ad set only takes dynamic creative ads. Pick another one.'); setup.adset_name = a.name; }
   }
+  // The one-ad rule is for each ad account: a new account has a new Page and pixel to prove.
+  if (s.mode === 'live') s.first_live_done = await proven(u, s.ad_account_id);
   const left_today = s.mode === 'live' ? Math.max(0, s.daily_ad_limit - await store.madeSince(u.id, Date.now() - 24 * 3600000)) : Infinity;
-  const checks = (runChecks as any)({ ads, files, setup, settings: s, stores, products, usedFiles, usedCopy, left_today, connected: s.mode === 'practice' || !!tokenFor(u), target, unlocked });
+  const checks = (runChecks as any)({ ads, files, setup, settings: s, stores, products, usedFiles, usedCopy, left_today, connected: s.mode === 'practice' || !!(await tokenFor(u, s)), target, unlocked });
   return { ...g, checks, campaign_id, adset_id };
 }
 const launchOf = async (id: unknown, u: Who) => { const l = isId(id) ? must(await db.from('launches').select('*').eq('id', id as string).eq('user_id', u.id).maybeSingle()) as any : null; if (!l) throw new Say('That launch was not found.', 404); return l; };
-const go = (u: Who) => later(workFor({ db, user: u.id, token: tokenFor(u) }));
+const go = (u: Who) => later(workFor({ db, user: u.id, fallback: shared(u) as any }));
 
 const after: Record<string, (b: any, u: Who) => Promise<unknown>> = {
   trust_app: async (_b, u) => { const a = await apps(u); must(await db.rpc('srv_trust_apps', { p_user: u.id, p_apps: a })); return { app: a.length > 0 }; },
   drop_app: async (b, u) => { if (!u.step.apps.includes(b.id)) throw new Say('That app was not found.'); if (!mailReady(env)) throw new Say('Email codes are not set up yet, so the app is your only second step. Keep it.'); must(await db.auth.admin.mfa.deleteFactor({ id: b.id, userId: u.id })); must(await db.rpc('srv_trust_apps', { p_user: u.id, p_apps: await apps(u) })); return { ok: true }; },
   connection: async (_b, u) => {
-    const s = await mine(u); if (!s.ad_account_id) throw new Say('Type your ad account number first.');
+    const s = await mine(u); if (!s.ad_account_id) throw new Say('Pick your ad account first.');
     const run = async (mode: string) => {
       const m = await client(u, s, mode), one = async (label: string, p: Promise<any>, pick: (d: any) => any) => { try { const d = await p; return { label, ...pick(d) }; } catch (e) { return { label, ok: false, text: plain(e) }; } };
-      const find = (key: string, name: string, id: string) => (d: any) => { const list = (d.data || []).map((x: any) => ({ id: String(x.id), name: x[name] })), hit = list.find((x: any) => x.id === id); return { key, list, ok: !!hit, id: hit?.id, name: hit?.name, text: hit ? hit.name : list.length ? 'Pick one below.' : 'None found. Give the system user access to it.' }; };
+      const find = (key: string, name: string, id: string) => (d: any) => { const list = (d.data || []).map((x: any) => ({ id: String(x.id), name: x[name] })), hit = list.find((x: any) => x.id === id); return { key, list, ok: !!hit, id: hit?.id, name: hit?.name, text: hit ? hit.name : list.length ? 'Pick one below.' : `None found. In Meta, give the system user access to the ${({ page: 'Page', instagram: 'Instagram account', pixel: 'pixel (it is under Datasets)' } as any)[key]}.` }; };
       const out = [await one('Ad account', m.account(), (d) => ({ key: 'ad_account', ok: d.account_status === 1, id: s.ad_account_id, name: d.name, currency: d.currency, text: d.account_status === 1 ? d.name : `${d.name}: Meta says this account is not active (status ${d.account_status}).` })), await one('Facebook Page', m.pages(), find('page', 'name', s.page_id)), await one('Instagram', m.instagrams(s.page_id), find('instagram', 'username', s.instagram_id)), await one('Pixel', m.pixels(), find('pixel', 'name', s.pixel_id))];
       const bad = out.filter((x: any) => !x.ok);
       if (mode === 'live' && bad.length) try {
         const miss: string[] = await m.missing();
-        if (miss.length) for (const x of bad) x.text += ` The token is missing: ${miss.join(', ')}.`;
-        else for (const x of bad) x.text += ' The token has every permission it needs.';
+        if (miss.length) for (const x of bad) x.text += ` The key is missing: ${miss.join(', ')}.`;
+        else for (const x of bad) x.text += ' The key has every permission it needs.';
       } catch { /* the line above already says what is wrong */ }
       return out;
     };
-    const live = !!tokenFor(u), parts: any[] = await run(live ? 'live' : 'practice');
+    const live = !!(await tokenFor(u, s)), parts: any[] = await run(live ? 'live' : 'practice');
     if (live) { const p: any = { account_checked_at: parts.every((x) => x.ok) ? new Date().toISOString() : null }; for (const x of parts) if (x.ok) { p[`${x.key}_name`] = x.name; if (x.currency) p.currency = x.currency; } must(await db.from('settings').update(p).eq('user_id', u.id)); }
     return { real: live, parts };
   },
   save_ids: async (b, u) => {
     const s = await mine(u), p: any = {}; for (const [k, n] of [['ad_account_id', 'ad_account_name'], ['page_id', 'page_name'], ['instagram_id', 'instagram_name'], ['pixel_id', 'pixel_name']]) if (k in b) { const v = str(b[k], 40).replace(/^act_/, ''); if (v && !/^\d{5,25}$/.test(v)) throw new Say('These are numbers only. Copy the number again.'); if ((v || null) !== s[k]) { p[k] = v || null; p[n] = null; p.account_checked_at = null; if (s.mode === 'live') p.mode = 'practice'; } }
-    if (Object.keys(p).length) must(await db.from('settings').update(p).eq('user_id', u.id)); return { ok: true, back_to_practice: p.mode === 'practice' };
+    if (Object.keys(p).length) { const r = await db.from('settings').update(p).eq('user_id', u.id); if (r.error?.code === '23505') throw new Say('You already saved that ad account. Switch to it in the list instead.'); must(r); } return { ok: true, back_to_practice: p.mode === 'practice' };
   },
   set_mode: async (b, u) => {
     if (b.mode === 'practice') { must(await db.from('settings').update({ mode: 'practice' }).eq('user_id', u.id)); return { ok: true }; }
-    const s = await mine(u); if (b.confirm !== 'REAL') throw new Say('Type REAL to turn on real mode.'); if (!tokenFor(u)) await client(u, s, 'live');
+    const s = await mine(u); if (b.confirm !== 'REAL') throw new Say('Type REAL to turn on real mode.'); if (!(await tokenFor(u, s))) await client(u, s, 'live');
     if (!s.account_checked_at) throw new Say('Press Test connection first. All four lines must be green.');
     must(await db.from('settings').update({ mode: 'live' }).eq('user_id', u.id)); go(u); return { ok: true };
+  },
+  // ---------- more than one ad account ----------
+  account_new: async (b, u) => ({ id: must(await db.rpc('srv_new_account', { p_user: u.id, p_label: str(b.label, 60) || 'New ad account' })) }),
+  account_use: async (b, u) => { if (!isId(b.id) || !must(await db.rpc('srv_use_account', { p_user: u.id, p_account: b.id }))) throw new Say('That ad account was not found.', 404); go(u); return { ok: true }; },
+  account_name: async (b, u) => { const label = str(b.label, 60); if (!label || !isId(b.id)) throw new Say('Type a name.'); must(await db.from('accounts').update({ label }).eq('id', b.id).eq('user_id', u.id)); return { ok: true }; },
+  account_del: async (b, u) => {
+    const a = isId(b.id) ? must(await db.from('accounts').select('*').eq('id', b.id).eq('user_id', u.id).maybeSingle()) as any : null; if (!a) throw new Say('That ad account was not found.', 404);
+    if ((await mine(u)).account_id === a.id) throw new Say('This ad account is in use. Switch to another one first.');
+    if (a.ad_account_id && (must(await db.from('launches').select('id').eq('user_id', u.id).eq('ad_account_id', a.ad_account_id).in('status', ['running', 'stopped']).limit(1)) as any[]).length) throw new Say('A launch in this ad account is not finished. Let it finish first.');
+    must(await db.from('accounts').delete().eq('id', a.id).eq('user_id', u.id)); return { ok: true };
+  },
+  // The key is tested with Meta before it is saved. It is never sent back, logged or shown.
+  key_save: async (b, u) => {
+    const t = String(b.token || '').replace(/\s+/g, ''); if (!/^[A-Za-z0-9_-]{30,700}$/.test(t)) throw new Say('That does not look like a Facebook key. Copy the whole key again. It usually starts with EAA.');
+    let s = await mine(u); if (!s.account_id) { must(await db.rpc('srv_new_account', { p_user: u.id, p_label: 'My ad account' })); s = await mine(u); }
+    const m = (makeMeta as any)({ token: t, account: s.ad_account_id || '', log: (r: any) => store.log({ ...r, user_id: u.id, mode: 'live' }) }); let miss: string[];
+    try { miss = await m.missing(); } catch (e) { throw new Say(classify(e) === 'lost' ? 'Meta did not answer. Try again in a minute.' : 'Meta does not accept that key. Make a new one and copy all of it.'); }
+    if (miss.length) throw new Say(`Not saved. This key is missing: ${miss.join(', ')}. Make a new key and tick all ${NEEDS.length} permissions.`);
+    if (must(await db.rpc('srv_save_token', { p_user: u.id, p_account: s.account_id, p_token: t })) !== true) throw new Say('The key could not be saved. Try again.'); return { ok: true };
+  },
+  key_drop: async (_b, u) => { const s = await mine(u); if (!s.account_id) throw new Say('There is no saved key.'); must(await db.rpc('srv_save_token', { p_user: u.id, p_account: s.account_id, p_token: null })); if (!shared(u)) must(await db.from('settings').update({ mode: 'practice', account_checked_at: null }).eq('user_id', u.id)); return { ok: true }; },
+  ad_accounts: async (_b, u) => {
+    const s = await mine(u), t = await tokenFor(u, s); if (!t) throw new Say('Save your Facebook key first.');
+    const d: any = await tell((makeMeta as any)({ token: t, account: s.ad_account_id || '', log: (r: any) => store.log({ ...r, user_id: u.id, mode: 'live' }) }).adAccounts());
+    return { list: (d.data || []).map((a: any) => ({ id: String(a.account_id || a.id).replace(/^act_/, ''), name: a.name, active: a.account_status === 1, currency: a.currency })) };
   },
   set_existing: async (b, u) => { if (b.on && b.confirm !== true) throw new Say('Confirm the warning first.'); must(await db.from('settings').update({ allow_existing: b.on === true }).eq('user_id', u.id)); return { ok: true }; },
   campaigns: async (_b, u) => { const s = await mine(u); if (!s.allow_existing) throw new Say('Existing campaigns are locked. Unlock them in Settings first.'); const d: any = await tell((await client(u, s, s.mode)).campaigns()); return { list: (d.data || []).filter((c: any) => c.objective === 'OUTCOME_SALES' && !/DELETED|ARCHIVED/.test(c.status)).map((c: any) => ({ id: c.id, name: c.name, status: c.effective_status || c.status, budget: major(c.daily_budget, s.currency) || null })) }; },
@@ -154,7 +186,7 @@ const after: Record<string, (b: any, u: Who) => Promise<unknown>> = {
     if (!canLaunch(j.checks)) throw new Say('Fix the red items first.', 409, { checks: j.checks });
     if (j.target !== 'new_campaign' && b.confirm_existing !== true) throw new Say('Confirm the warning about existing campaigns first.');
     if (j.s.queue_stopped) throw new Say('The queue is stopped. Open Launched Ads, read why, and press Resume first.');
-    const id = must(await db.rpc('srv_make_launch', { p_launch: { user_id: u.id, name: str(b.name, 200) || j.setup.campaign_name, mode: j.s.mode, target: j.target, setup: j.setup, draft: b.draft && JSON.stringify(b.draft).length < 900000 ? b.draft : {}, checks: j.checks, ad_account_id: j.s.ad_account_id, campaign_id: j.campaign_id, adset_id: j.adset_id }, p_ads: j.ads }));
+    const id = must(await db.rpc('srv_make_launch', { p_launch: { user_id: u.id, name: str(b.name, 200) || j.setup.campaign_name, mode: j.s.mode, target: j.target, setup: { ...j.setup, who: Object.fromEntries(['account_id', 'ad_account_name', 'page_id', 'page_name', 'instagram_id', 'instagram_name', 'pixel_id', 'pixel_name', 'currency', 'link_tags'].map((k) => [k, j.s[k]])) }, draft: b.draft && JSON.stringify(b.draft).length < 900000 ? b.draft : {}, checks: j.checks, ad_account_id: j.s.ad_account_id, campaign_id: j.campaign_id, adset_id: j.adset_id }, p_ads: j.ads }));
     go(u); return { id };
   },
   retry: async (b, u) => {
@@ -175,7 +207,7 @@ const after: Record<string, (b: any, u: Who) => Promise<unknown>> = {
   },
   space: async (b, u) => {
     // Frees storage. Only removes this app's own copies of files whose ads are all finished. Small previews stay, and nothing in Meta is touched.
-    const files = must(await db.from('files').select('id,path,size').eq('user_id', u.id).is('cleared_at', null)) as any[], ads = must(await db.from('ads').select('feed_file,story_file,status').eq('user_id', u.id).limit(10000)) as any[], state = new Map<string, boolean>();
+    const files = await every(() => db.from('files').select('id,path,size').eq('user_id', u.id).is('cleared_at', null).order('id')) as any[], ads = await every(() => db.from('ads').select('feed_file,story_file,status').eq('user_id', u.id).order('id')) as any[], state = new Map<string, boolean>();
     for (const a of ads) for (const f of [a.feed_file, a.story_file]) if (f) state.set(f, (state.get(f) ?? true) && a.status === 'checked');
     const done = files.filter((f) => state.get(f.id) === true), sum = (l: any[]) => l.reduce((a, f) => a + Number(f.size), 0);
     if (b.clear === true) for (let i = 0; i < done.length; i += 100) { const part = done.slice(i, i + 100), r = await db.storage.from('creatives').remove(part.map((f) => f.path)); if (r.error) throw new Error(r.error.message); must(await db.from('files').update({ cleared_at: new Date().toISOString() }).in('id', part.map((f) => f.id))); }

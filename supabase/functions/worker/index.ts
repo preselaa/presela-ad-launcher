@@ -8,7 +8,7 @@ Deno.serve(async (req) => {
   const ok = await db.rpc('srv_worker_ok', { p_key: req.headers.get('x-worker-key') || '' }); if (req.method !== 'POST' || ok.data !== true) return new Response('Not allowed', { status: 401 });
   const { data } = await db.from('launches').select('user_id').eq('status', 'running'); const users = [...new Set((data || []).map((x) => x.user_id as string))].slice(0, 20);
   const all = Promise.all(users.map(async (user) => {
-    try { const { data: step } = await db.rpc('srv_owner', { p_user: user }); return await workFor({ db, user, token: step === true ? Deno.env.get('META_TOKEN') || null : null }); } catch (e) { console.error('worker', String((e as Error).message).slice(0, 300)); return 'error'; }
+    try { const { data: step } = await db.rpc('srv_owner', { p_user: user }); return await workFor({ db, user, fallback: step === true ? Deno.env.get('META_TOKEN') || null : null }); } catch (e) { console.error('worker', String((e as Error).message).slice(0, 300)); return 'error'; }
   }));
   // Answer right away, so the timer does not wait. The work goes on in the background.
   (globalThis as any).EdgeRuntime?.waitUntil(all); return new Response(JSON.stringify({ users: users.length }), { headers: { 'content-type': 'application/json' } });

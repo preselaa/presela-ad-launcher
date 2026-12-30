@@ -4,6 +4,7 @@ export const LIMITS = { image: { types: ['image/jpeg', 'image/png'], bytes: 20 *
 export const pricesIn = (t) => [...String(t || '').matchAll(/\$\s?(\d{1,3}(?:,\d{3})+|\d+)(\.\d{2})?(?!\d)/g)].map((m) => ({ text: m[0].replace(/\s/g, ''), value: Number(m[1].replace(/,/g, '') + (m[2] || '')), whole: !m[2] }));
 /** $9 counts as $9.95. $9.50 does not. */
 export const priceMatches = (p, allowed) => allowed.some((a) => Math.abs(a - p.value) < 0.005 || (p.whole && Math.floor(a) === p.value));
+const SPY = /adverthunt|foreplay|ad_?spy|bigspy|minea|pipiads|snaptik|ssstik|savefrom|ad[-_ ]?library/i;
 const allText = (ad) => [...ad.copy.primaries, ...ad.copy.headlines, ...ad.copy.descriptions];
 const list = (n, max = 6) => (n.length > max ? `ads ${n.slice(0, max).join(', ')} and ${n.length - max} more` : `ad${n.length > 1 ? 's' : ''} ${n.join(', ')}`);
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -20,6 +21,10 @@ export function runChecks({ ads, files, setup, settings: s, stores, products = [
   if (target !== 'new_campaign') add('existing', unlocked ? 'warn' : 'stop', 'Existing campaign', unlocked ? 'New ads can disturb a campaign that is already running. The new ones are still made as paused.' : 'Existing campaigns are locked. Unlock them in Settings first.');
   if (s.mode === 'live' && !s.first_live_done && ads.length > 1) add('first', 'stop', 'First real launch', 'Your very first real launch must be 1 ad, so you can check it in Ads Manager. Remove the others, or stay in practice mode.');
 
+  const place = target === 'existing_adset' ? `The ad set “${setup.adset_name}” you already have, in the campaign “${setup.campaign_name}”` : target === 'new_adset' ? `A new ad set “${setup.adset_name}”, in the campaign “${setup.campaign_name}” you already have` : `A new campaign “${setup.campaign_name}” with a new ad set “${setup.adset_name}”`;
+  if (setup.campaign_name && (target === 'new_campaign' || unlocked)) add('where', 'ok', 'Where they go', `${place}${s.ad_account_name ? `, in ${s.ad_account_name}` : ''}.`);
+  if (target !== 'existing_adset' && (setup.bad_countries?.length || (setup.countries && !setup.countries.length))) add('country', 'stop', 'Countries', setup.bad_countries?.length ? `“${setup.bad_countries.join('”, “')}” is not a country this app knows. Use names or two letters, like US, CA.` : 'Type at least one country.');
+
   group('words', 'Text on every ad', 'Every ad has primary text and a headline.', (a) => [!a.copy.primaries.length && 'No primary text', !a.copy.headlines.length && 'No headline', !a.name.trim() && 'No name', a.copy.primaries.some((t) => t.length > 1024) && 'A primary text is over 1,024 letters', [...a.copy.headlines, ...a.copy.descriptions].some((t) => t.length > 255) && 'A headline or description is over 255 letters'].filter(Boolean));
   group('link', 'Product link opens and is in stock', 'Every link opens, and the product is in stock.', (a) => { const x = stores[a.link]; return !a.link ? 'No link' : !x ? 'The link was not checked' : !x.ok ? x.why : x.in_stock === false ? 'The product is sold out' : null; });
   group('price', 'Prices match the store', 'Every price in the copy matches.', (a) => {
@@ -29,10 +34,13 @@ export function runChecks({ ads, files, setup, settings: s, stores, products = [
   });
   group('channel', 'On the Facebook & Instagram sales channel', 'Every product is on the channel.', (a) => { const x = stores[a.link]; if (!x?.ok || x.shop !== 'shopify') return null; if (x.channel === true) return null; if (x.channel === false) return 'The product is not on the Facebook & Instagram sales channel'; const p = products.find((y) => y.id === a.product_id); return p?.on_channel_at ? null : a.product_id ? 'Open Products and tick “It is on the Facebook & Instagram channel”' : 'Pick a saved product, so the sales channel can be confirmed'; });
   group('files', 'Files Meta accepts', 'Every image and video is the right type and size.', (a) => {
-    const f = files[a.feed_file], t = files[a.story_file]; if (!f && !t) return 'No image or video'; const why = [];
+    const f = files[a.feed_file], t = files[a.story_file]; if ((a.feed_file && !f) || (a.story_file && !t)) return 'A file did not finish uploading. Remove it and add it again'; if (!f && !t) return 'No image or video'; const why = [];
     for (const x of [f, t].filter(Boolean)) { const l = LIMITS[x.kind]; if (x.cleared_at) why.push('The file was cleared to save space. Add it again'); if (!l || !l.types.includes(x.mime)) why.push(`${x.name}: use JPG, PNG, MP4 or MOV`); else if (x.size > l.bytes) why.push(`${x.name}: over ${l.bytes / 1048576} MB`); if (x.kind === 'image' && x.width && Math.min(x.width, x.height) < l.side) why.push(`${x.name}: too small, at least 500 pixels each way`); if (x.kind === 'video' && x.seconds && (x.seconds < l.min || x.seconds > l.max)) why.push(`${x.name}: wrong length`); }
     if (f && t && f.kind !== t.kind) why.push('The feed and story files must both be images or both be videos'); return why;
   });
+  // Meta takes only one description when an ad has a feed file and a story file.
+  if (ads.some((a) => a.feed_file && a.story_file && a.copy.descriptions.length > 1)) group('onedesc', 'One description on paired ads', '', (a) => a.feed_file && a.story_file && a.copy.descriptions.length > 1 && 'Meta allows one description when an ad has a feed file and a story file. Only the first one is used', 'warn');
+  if (ads.some((a) => [a.feed_file, a.story_file].some((i) => SPY.test(files[i]?.name || '')))) group('spy', 'Files from other brands', '', (a) => [a.feed_file, a.story_file].some((i) => SPY.test(files[i]?.name || '')) && 'The file name looks like an ad saved from another brand. Using it without their OK can get ads taken down and accounts restricted', 'warn');
   const b = Number(setup.budget), cur = s.currency === 'USD' || !s.currency ? '$' : `${s.currency} `;
   if (target === 'existing_adset') add('budget', 'ok', 'Daily budget', 'No new budget. The ads share what the ad set already has.');
   else if (setup.uses_campaign_budget) add('budget', 'ok', 'Daily budget', 'No new budget. The ad set shares the campaign’s budget.');

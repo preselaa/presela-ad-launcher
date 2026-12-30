@@ -18,7 +18,7 @@ export function plain(e) {
   if (kind === 'blocked') return e.message;
   if (kind === 'rate') return 'Meta says we are going too fast. The queue is stopped so your account stays safe. Wait 10 minutes, then press Resume.';
   if (sub === 1885183) return 'Your Meta app is still in Development mode. Switch it to Live at developers.facebook.com, then press Resume.';
-  if (c === 190 || c === 102) return 'Meta no longer accepts the saved token. Make a new one and save it in Supabase as META_TOKEN, then press Resume.';
+  if (c === 190 || c === 102) return 'Meta no longer accepts the saved key. Make a new one and save it in Settings, under Ad accounts. Then press Resume.';
   if (kind === 'permission') return `Meta says this app is missing a permission. Check that the system user has the ad account, Page, Instagram, pixel and app.${said ? ` Meta said: “${said}”` : ''}`;
   if (kind === 'restricted') return `Meta put a limit on the account. Do not launch more. Open Account Quality in Meta to see why.${said ? ` Meta said: “${said}”` : ''}`;
   if (kind === 'lost') return 'Meta did not give a clear answer. The app looked first, so it never makes the same ad twice.';

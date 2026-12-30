@@ -5,6 +5,7 @@ const shop: Record<string, any> = { 'pickup-tool': product('pickup-tool', 995), 
 globalThis.fetch = (async (u: any, init?: any) => {
   const x = new URL(typeof u === 'string' ? u : u.url ?? u.href);
   if (x.hostname === 'shop.example.com') { const m = x.pathname.match(/^\/products\/([^/.]+)(\.js)?$/), p = m && shop[m[1]]; return p ? new Response(m![2] ? JSON.stringify(p) : '<html><title>x</title></html>', { status: 200 }) : new Response('gone', { status: 404 }); }
+  if (x.hostname === 'graph.facebook.com') return real(`${Deno.env.get('SUPABASE_URL')}/test/graph${x.pathname}${x.search}`, init);
   if (x.hostname !== 'localhost' && x.hostname !== '127.0.0.1') throw new Error('The test stack never calls the internet: ' + x.hostname);
   return real(u, init);
 }) as typeof fetch;

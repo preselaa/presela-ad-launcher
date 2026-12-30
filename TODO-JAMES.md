@@ -35,33 +35,17 @@ Never paste a key in a chat, in an email or in GitHub. Keys only go in Supabase,
 
 **5. Try a practice launch.** Drop in a folder, pick a product, press Launch Ads. Nothing reaches Facebook.
 
-## Part B: connect Facebook (when you want real ads)
+## Part B: connect Facebook
 
-Meta moves its buttons around, so a label may differ a little.
+The app now has the full guide, with every click: **Settings > Setup guide**. It ticks off steps by itself. What is left:
 
-**6. Make the Meta app.** Go to https://developers.facebook.com, click **My Apps**, then **Create App**. Pick the ads or Marketing API option and connect it to your business portfolio.
-
-**7. Add the privacy link.** In the app, open **App settings > Basic**. Put your store's privacy policy page in **Privacy Policy URL** and save.
-
-**8. Switch the app to Live.** It is the switch at the top of the app page. Ads fail if you skip this.
-
-**9. Make a system user.** Open Meta Business Settings, then **Users > System users**, and click **Add**. Then click **Assign assets** and give it the ad account, the Page, the Instagram account, the pixel and the new app.
-
-**10. Make the token.** Click **Generate token** on that system user and pick the new app. Pick **Never** if it asks when it should expire. Tick these:
-`ads_management`, `ads_read`, `pages_show_list`, `pages_read_engagement`, `pages_manage_ads`, `instagram_basic`, `business_management`.
-If one is not in the list, skip it and go on.
-
-**11. Save the token.** Open https://supabase.com/dashboard/project/yrpyqzilbxrxibobupqh/functions/secrets. Name: `META_TOKEN`. Value: paste the token. Click **Save**.
-
-**12. Test it.** In the app open **Settings > Facebook** and press **Test connection**. All four lines must be green. This only reads names.
-
-**13. Your first real ad.** Press **Turn on real mode** and type REAL. This is your "go". The app only allows 1 ad in the first real launch. Then look at it in Ads Manager: it must be paused, with every enhancement off. If it fails, send the message on the red line to the AI that works on this.
-
-After that, stay at 10 ads a day for a few days, then 25, then 50. Change it in **Settings > Limits and safety**.
+1. Check that the Meta app is **Live** (step 3 in the guide). The app can't see this.
+2. Launch 1 real ad and look at it in Ads Manager (step 10).
+3. Raise the limits slowly (step 11).
 
 ## Not needed now
 
 - **Sales channel check by itself.** Today you tick a box on each product. To make it automatic, add three secrets on the same Supabase page: `SHOPIFY_STORE` (your `.myshopify.com` address), `SHOPIFY_CLIENT_ID` and `SHOPIFY_CLIENT_SECRET`. The last two are the same ones the Product Tester uses.
 - **Emails to other people.** The free test sender only reaches you. To send codes to others, add and verify your domain in Resend, then add the secret `MAIL_FROM`, like `Ad Launcher <login@yourdomain.com>`, and change the sender email in step 2.
 - **Google Drive.** Works for shared folders without a key. If Google ever blocks it, a `GOOGLE_API_KEY` secret (Google Drive API) makes it use the official way.
-- **Other people's ad accounts.** They need Meta's App Review and business verification first.
+- **Other people.** They make their own Meta app and paste their own key. Do **Emails to other people** first.

@@ -8,14 +8,15 @@ export function slotFor(f) { if (f.width && f.height) return f.height / f.width 
 export const ratioTag = (f) => { if (!f?.width || !f?.height) return ''; const r = f.width / f.height; for (const [t, v] of [['9:16', 9 / 16], ['4:5', 0.8], ['1:1', 1], ['16:9', 16 / 9], ['2:3', 2 / 3], ['3:4', 0.75], ['1.91:1', 1.91]]) if (Math.abs(r - v) / v < 0.03) return t; return `${f.width}×${f.height}`; };
 export const pairKey = (name) => baseName(name).toLowerCase().replace(STORY, ' ').replace(FEED, ' ').replace(/[^a-z0-9]+/g, ' ').trim();
 
-/** rows: [{ feed, story, ... }]. Joins a feed-only row and a story-only row when their names match and both are the same type. */
+const blank = (v) => (Array.isArray(v) ? v.every((x) => !String(x ?? '').trim()) : !v);
+/** rows: [{ feed, story, ... }]. A row marked solo was split on purpose and stays alone. Joins a feed-only row and a story-only row when their names match and both are the same type. */
 export function pairByName(rows, fileOf) {
   const out = [], open = new Map();
   for (const r of rows) {
-    const f = fileOf(r.feed), s = fileOf(r.story), one = f && !s ? 'feed' : s && !f ? 'story' : null, k = one && `${(f || s).kind}|${pairKey((f || s).name)}`;
+    const f = fileOf(r.feed), s = fileOf(r.story), one = r.solo ? null : f && !s ? 'feed' : s && !f ? 'story' : null, k = one && `${(f || s).kind}|${pairKey((f || s).name)}`;
     if (!one || k.endsWith('|')) { out.push(r); continue; }
     const other = open.get(k);
-    if (other && other.need === one) { const t = other.row; t[one] = r[one]; for (const x of ['name', 'primary', 'headline', 'description', 'link', 'concept', 'creator', 'product']) if (!t[x] && r[x]) t[x] = r[x]; open.delete(k); continue; }
+    if (other && other.need === one) { const t = other.row; t[one] = r[one]; for (const x of Object.keys(r)) if (!['id', 'feed', 'story', 'solo'].includes(x) && blank(t[x]) && !blank(r[x])) t[x] = r[x]; open.delete(k); continue; }
     const row = { ...r }; out.push(row); if (!other) open.set(k, { row, need: one === 'feed' ? 'story' : 'feed' });
   }
   return out;
@@ -26,7 +27,7 @@ export function pairInOrder(rows, fileOf) {
   for (const f of feeds) { const s = stories.find((x) => !gone.has(x) && fileOf(x.story).kind === fileOf(f.feed).kind); if (s) { gone.add(s); add.set(f, s.story); } }
   return rows.filter((r) => !gone.has(r)).map((r) => (add.has(r) ? { ...r, story: add.get(r) } : r));
 }
-export const splitRows = (rows, newId) => rows.flatMap((r) => (r.feed && r.story ? [{ ...r, story: null }, { ...r, id: newId(), feed: null }] : [r]));
+export const splitRows = (rows, newId) => rows.flatMap((r) => (r.feed && r.story ? [{ ...r, story: null, solo: true }, { ...r, id: newId(), feed: null, solo: true }] : [r]));
 
 /** "{product} | {format} {number} | {concept} | {date}" with empty parts and their dividers left out. */
 export function buildName(pattern, v) {
@@ -46,10 +47,22 @@ export function parseSheet(text) {
   for (let i = 0; i < s.length; i++) { const c = s[i]; if (q) { if (c === '"') { if (s[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += c; } else if (c === '"' && start) { q = true; start = false; } else if (c === '\t') end(); else if (c === '\n') { end(); rows.push([]); } else { cell += c; start = false; } }
   end(); return rows;
 }
-const HEAD = { name: /^(ad )?name$/i, primary: /^(primary( text)?|body|text|copy)$/i, headline: /^(headline|title)$/i, description: /^desc(ription)?$/i, link: /^(link|url|website|destination( url)?)$/i };
+const HEAD = { name: /^(ad )?name$/i, primary: /^(primary( text)?|body|text|copy)( ?\d)?$/i, headline: /^(headline|title)( ?\d)?$/i, description: /^desc(ription)?( ?\d)?$/i, link: /^(link|url|website|destination( url)?)$/i };
 /** Pasted rows with or without a heading row. Without one the order is name, primary text, headline, description, link. */
 export function sheetToRows(text) {
   const g = parseSheet(text).filter((r) => r.some((c) => c.trim())); if (!g.length) return [];
   const cols = g[0].map((h) => Object.keys(HEAD).find((k) => HEAD[k].test(h.trim())) || null), headed = cols.filter(Boolean).length >= Math.min(2, g[0].length), order = headed ? cols : ['name', 'primary', 'headline', 'description', 'link'];
-  return g.slice(headed ? 1 : 0).map((r) => Object.fromEntries(order.map((k, i) => [k, (r[i] || '').trim()]).filter(([k, v]) => k && v)));
+  // Several columns of the same kind (Headline 1, Headline 2) become a list in "more".
+  return g.slice(headed ? 1 : 0).map((r) => { const o = {}; order.forEach((k, i) => { const v = (r[i] || '').trim(); if (!k || !v) return; if (o[k] === undefined) o[k] = v; else ((o.more ||= {})[k] ||= []).push(v); }); return o; });
+}
+
+// Countries, typed as "US, CA", "USA" or "United Kingdom". Anything not known is given back, never dropped quietly.
+const CODES = 'AD AE AF AG AI AL AM AO AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BW BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GT GU GW GY HK HN HR HT HU ID IE IL IM IN IO IQ IS IT JE JM JO JP KE KG KH KI KM KN KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RW SA SB SC SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SZ TC TD TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS XK YE YT ZA ZM ZW'.split(' ');
+const inEnglish = new Intl.DisplayNames(['en'], { type: 'region' }), plainWord = (s) => s.normalize('NFD').replace(/[^a-z]/gi, '').toLowerCase();
+export const countryName = (c) => { try { return inEnglish.of(c) || c; } catch { return c; } };
+const BY_NAME = new Map(CODES.map((c) => [plainWord(countryName(c)), c])); for (const [n, c] of [['usa', 'US'], ['america', 'US'], ['unitedstatesofamerica', 'US'], ['uk', 'GB'], ['greatbritain', 'GB'], ['england', 'GB'], ['britain', 'GB'], ['uae', 'AE'], ['holland', 'NL'], ['turkey', 'TR'], ['czechrepublic', 'CZ']]) BY_NAME.set(n, c);
+const oneCountry = (t) => (CODES.includes(t.toUpperCase()) ? t.toUpperCase() : BY_NAME.get(plainWord(t)) || null);
+export function readCountries(text) {
+  const codes = [], bad = []; for (const t of String(text ?? '').split(/[,;\n]+/).map((x) => x.trim()).filter(Boolean)) { const c = oneCountry(t); if (c) { codes.push(c); continue; } const parts = t.split(/\s+/).map(oneCountry); if (parts.length > 1 && parts.every(Boolean)) codes.push(...parts); else bad.push(t.slice(0, 40)); }
+  return { codes: [...new Set(codes)].slice(0, 25), bad };
 }

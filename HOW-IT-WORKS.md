@@ -50,7 +50,7 @@ pg_cron, every minute --> worker --> queue.js --> guard() in meta.js --> Meta, o
 - `drive.js`: Google Drive folders shared by link.
 - `mail.js`: sends login codes through Resend.
 
-**Screen** (`web/`): `app.js` (everything), `files.js` (sizes, previews, fingerprints), `style.css`, `config.js` (public address and key), `supabase.js` (library copy).
+**Screen** (`web/`): `app.js` (everything), `guide.js` (the words of the setup guide), `files.js` (sizes, previews, fingerprints), `style.css`, `config.js` (public address and key), `supabase.js` (library copy).
 
 **Other**: `supabase/migrations/`, `tests/`.
 
@@ -64,11 +64,14 @@ pg_cron, every minute --> worker --> queue.js --> guard() in meta.js --> Meta, o
 - Authenticator app: Supabase's own TOTP. It only counts if its id is in `private.steps.trusted_apps`. Apps added with just a password are removed at the next email code.
 - `private.owners` marks who may use `META_TOKEN`, flip signup and invite people.
 
+**Ad accounts and keys.** `accounts` remembers every ad account a user set up. `settings` always holds the one in use, and the trigger `private.sync_account` copies every change back to its row. `srv_use_account` switches. Each account can have its own Facebook key, kept in the Supabase Vault as `meta_token:<account id>`. `key_save` tests it with Meta first. `keyFor()` in `store.js` picks the account's own key, or `META_TOKEN` for the owner. A key never goes to the browser or a log.
+
 ## 6. Tables
 
 | Table | Holds | Browser can |
 |---|---|---|
-| `settings` | Ids, limits, pace, mode, queue state, copy rules, name pattern | Read, change some columns |
+| `settings` | The ad account in use, limits, pace, mode, queue state, copy rules, name pattern | Read, change some columns |
+| `accounts` | Every saved ad account: ids, mode, last good test, if it has a key | Read |
 | `products`, `presets`, `drafts` | Saved products, templates, unfinished batches | Everything |
 | `files` | Images and videos, with their Meta ids by `mode:account` | Add, read |
 | `launches`, `ads` | Every launch, who approved it, each ad's state | Read |
@@ -81,7 +84,7 @@ pg_cron, every minute --> worker --> queue.js --> guard() in meta.js --> Meta, o
 
 1. The screen sends the batch to `check`. `gather()` cleans it, `judge()` opens each product link, reads real file sizes from storage, and runs `checks.js`.
 2. `launch` runs all of it again. Any red item refuses the launch. `click_id` makes a double click one launch.
-3. `srv_make_launch` saves the launch and its ads together.
+3. `srv_make_launch` saves the launch and its ads together. `setup.who` keeps the Page, Instagram, pixel, currency, tags and account it was approved with. The queue uses those, never the account that is open on the screen now.
 4. `queue.js` makes the campaign, then the ad set, then for each ad: upload, creative, ad, read back. Each id is saved right away.
 5. The read-back must show `PAUSED` and no enhancement as `OPT_IN`. If not, the ad is red. An ad that is not paused also stops the whole queue.
 
@@ -104,6 +107,7 @@ pg_cron, every minute --> worker --> queue.js --> guard() in meta.js --> Meta, o
 **Not proven on the real Meta yet.** Nothing was sent to a real ad account while building. Look here first if the first real ad fails:
 - `asset_feed_spec: { audios: [] }` on a plain image ad (last line of `creative()` in `payloads.js`).
 - A feature name Meta no longer knows (`enhancements.js`). The error names it. Remove it there.
+- Several texts that share one label on a feed and story pair. Meta's page does not say if that is allowed. It does say only one description is.
 - The empty second placement rule, and `facebook_reels` in the first one.
 - Whether `promote_pages`, `connected_instagram_accounts` (plus the Page's `instagram_business_account`) and `adspixels` show the right things for the system user.
 
@@ -120,10 +124,10 @@ The database Vault holds `project_url` and `worker_key`. The key is random, made
 
 ## 10. Tests
 
-- `npm test`: 51 tests with no setup. The lock, 100 ads, lost answers, stop rules, checks, names, links.
+- `npm test`: 60 tests with no setup. The lock, 100 ads, lost answers, stop rules, checks, names, links.
 - `tests/local/`: a small stand-in for Supabase on a plain Postgres, running the real migration and the real functions.
   - `node tests/local/stack.mjs` needs Postgres (`PGURL`), Deno (`DENO`), and the npm packages `pg` and `@supabase/supabase-js` (`PG_FROM` points at a package.json that has them).
-  - `node --test tests/local/engine.test.mjs`: 19 tests of accounts, privacy and launches. Start the stack fresh each time.
+  - `node --test tests/local/engine.test.mjs`: 25 tests of accounts, privacy, launches, and real mode against a pretend graph.facebook.com with two ad accounts. Start the stack fresh each time.
   - `python3 tests/local/screen_test.py <media folder> <screenshot folder>`: clicks through the whole app with Playwright, desktop and phone.
 - In practice mode, words in an ad name cause faults: `[fail once]`, `[fail]`, `[stuck]` (an enhancement stays on), `[reject]`.
 
@@ -135,6 +139,6 @@ The database Vault holds `project_url` and `worker_key`. The key is random, made
 
 ## 12. Not built yet
 
-- Facebook login button for other users, and saving their tokens encrypted.
+- Facebook login button for other users. Today everyone makes their own Meta app and pastes their own key.
 - TikTok and Snapchat. `ads` and `queue.js` can carry them, but `meta.js` and `payloads.js` are Meta only.
 - Carousel ads, an ad manager with kill, keep or scale, and "used before" for ads made outside this app.

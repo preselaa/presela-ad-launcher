@@ -9,7 +9,12 @@ export function makeStore(db) {
   return {
     settings: async (u) => must(await db.from('settings').select('*').eq('user_id', u).maybeSingle()),
     saveSettings: async (u, p) => { must(await db.from('settings').update(p).eq('user_id', u)); },
-    nextLaunch: async (u, t, live) => { let q = db.from('launches').select('*').eq('user_id', u).eq('status', 'running').or(`next_at.is.null,next_at.lte.${new Date(t).toISOString()}`); if (!live) q = q.eq('mode', 'practice'); return must(await q.order('created_at').limit(1).maybeSingle()); },
+    // The oldest launch that is due. A real one only moves while its own ad account is in real mode, whichever account is open on the screen.
+    nextLaunch: async (u, t) => {
+      const open = must(await db.from('launches').select('id,mode,ad_account_id,next_at').eq('user_id', u).eq('status', 'running').order('created_at').limit(200)).filter((l) => !l.next_at || Date.parse(l.next_at) <= t); if (!open.length) return null;
+      const on = new Set(open.some((l) => l.mode === 'live') ? must(await db.from('accounts').select('ad_account_id').eq('user_id', u).eq('mode', 'live')).map((a) => a.ad_account_id) : []), l = open.find((x) => x.mode === 'practice' || on.has(x.ad_account_id));
+      return l ? must(await db.from('launches').select('*').eq('id', l.id).single()) : null;
+    },
     // Only a launch that is still running can be moved on, so a Stop click is never undone by a step that was already on its way.
     saveLaunch: async (id, p) => { let q = db.from('launches').update(p).eq('id', id); if (p.status) q = q.eq('status', 'running'); must(await q); },
     nextAd: async (l, t) => { const open = must(await db.from('ads').select('id,next_at').eq('launch_id', l).in('status', ['waiting', 'uploading', 'made']).order('position')), due = open.find((a) => !a.next_at || Date.parse(a.next_at) <= t); return { ad: due ? must(await db.from('ads').select('*').eq('id', due.id).single()) : null, left: open.length, wait: open.length ? Math.min(...open.map((a) => Date.parse(a.next_at || 0))) : 0 }; },
@@ -39,10 +44,14 @@ export async function connectFor({ db, store, user, s, mode, token, target, hook
   if (mode === 'live') return token ? makeMeta({ ...common, token }) : null;
   return makeMeta({ ...common, token: 'practice', send: fakeMeta(practiceStore(db, user), { names: { account: s.ad_account_name, page: s.page_name, page_id: s.page_id, instagram: s.instagram_name, instagram_id: s.instagram_id, pixel: s.pixel_name, pixel_id: s.pixel_id } }).send });
 }
+/** The key for one ad account: its own from the Vault, or the owner's META_TOKEN secret. */
+export const keyFor = async (db, user, account, fallback = null) => (account && must(await db.rpc('srv_token', { p_user: user, p_account: account }))) || fallback || null;
+/** All rows, not only the first 1,000 that Supabase sends at once. */
+export async function every(make) { const out = []; for (let i = 0; ; i += 1000) { const part = must(await make().range(i, i + 999)); out.push(...part); if (part.length < 1000) return out; } }
 /** Runs one user's queue for a short while. Only one worker at a time per user. */
-export async function workFor({ db, user, token, seconds = 45 }) {
+export async function workFor({ db, user, fallback, seconds = 45 }) {
   const holder = crypto.randomUUID(), got = must(await db.rpc('srv_lease', { p_user: user, p_holder: holder, p_seconds: seconds + 130 })); if (!got) return 'busy';
   const store = makeStore(db);
-  try { return await runQueue({ user, store, deadline: Date.now() + seconds * 1000, connect: (l, s, hooks) => connectFor({ db, store, user, s: { ...s, ad_account_id: l.ad_account_id }, mode: l.mode, token, target: l.target, hooks }) }); }
+  try { return await runQueue({ user, store, deadline: Date.now() + seconds * 1000, connect: async (l, s, hooks) => connectFor({ db, store, user, s: { ...s, ...(l.setup.who || {}), ad_account_id: l.ad_account_id }, mode: l.mode, token: l.mode === 'live' ? await keyFor(db, user, l.setup.who?.account_id || s.account_id, fallback) : null, target: l.target, hooks }) }); }
   finally { await db.rpc('srv_unlease', { p_user: user, p_holder: holder }); }
 }

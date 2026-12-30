@@ -26,6 +26,8 @@ export async function runQueue({ user, store, connect, now = Date.now, sleep = (
     if (live && room() < 4 && pts.length && pts[0].at + WINDOW < deadline) { await sleep(pts[0].at + WINDOW - now() + 50); continue; }
     if (live && room() < 4) { await store.saveLaunch(l.id, { note: 'Going slow on purpose, to keep your ad account safe.' }); return 'speed'; }
     if (live && !lastWrite) lastWrite = (await store.lastWrite(user)) || 0;
+    // The Page, Instagram, pixel, currency and tags this launch was approved with. Switching to another ad account later never changes them.
+    const who = { ...s, ...(l.setup.who || {}) };
     let slow = 0, currentAd = null;
     const meta = await connect(l, s, {
       wait: async () => { if (!live) return; const left = lastWrite + s.pace_seconds * 1000 - now(); if (left > 0) await sleep(left); lastWrite = now(); },
@@ -34,13 +36,13 @@ export async function runQueue({ user, store, connect, now = Date.now, sleep = (
     });
     try {
       if (!meta) { await store.saveLaunch(l.id, { status: 'failed', last_error: 'Facebook is not connected yet. Finish Settings, then press Retry.' }); continue; }
-      if (!l.campaign_id || !l.adset_id) await launchStep(l, s, meta);
+      if (!l.campaign_id || !l.adset_id) await launchStep(l, who, meta);
       else {
         const { ad, wait, left } = await store.nextAd(l.id, now());
         if (!ad) { await store.saveLaunch(l.id, left ? { next_at: new Date(wait).toISOString() } : { status: 'done', note: null, finished_at: new Date(now()).toISOString() }); continue; }
         if (live && !ad.ad_id && (await store.madeSince(user, now() - 24 * 3600000)) >= s.daily_ad_limit) { await store.saveLaunch(l.id, { note: `Your limit of ${s.daily_ad_limit} ads in 24 hours is reached. The rest carry on by themselves.`, next_at: new Date(now() + 10 * 60000).toISOString() }); continue; }
         currentAd = ad.id; if (l.note) await store.saveLaunch(l.id, { note: null });
-        await adStep(l, s, ad, meta);
+        await adStep(l, s, who, ad, meta);
       }
     } catch (e) { if (e instanceof Stop) return 'stopped'; throw e; }
     if (live && slow) { await store.saveLaunch(l.id, { note: 'Meta asked us to slow down. Carrying on soon.', next_at: new Date(now() + slow * 1000).toISOString() }); return 'speed'; }
@@ -67,7 +69,7 @@ export async function runQueue({ user, store, connect, now = Date.now, sleep = (
     }
   }
 
-  async function adStep(l, s, ad, meta) {
+  async function adStep(l, s, who, ad, meta) {
     const save = async (p) => { Object.assign(ad, p); await store.saveAd(ad.id, p); };
     try {
       if (!ad.creative_id) {
@@ -78,7 +80,7 @@ export async function runQueue({ user, store, connect, now = Date.now, sleep = (
         }
         const kind = ad.meta.feed.hash ? 'image' : 'video';
         await save({ status: 'uploading' });
-        return await save({ creative_id: await meta.createCreative(build.creative(ad, { kind, feed: ad.meta.feed, story: ad.meta.story || null }, s, tag(ad.id))), tries: 0, next_at: null });
+        return await save({ creative_id: await meta.createCreative(build.creative(ad, { kind, feed: ad.meta.feed, story: ad.meta.story || null }, who, tag(ad.id))), tries: 0, next_at: null });
       }
       if (!ad.ad_id) {
         let id = null;

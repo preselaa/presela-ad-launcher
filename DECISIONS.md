@@ -4,7 +4,7 @@ Choices made while building, Dec 30, 2026. The rule was: pick the safest one.
 
 ## Safety
 1. **Practice mode is the start.** The app has a pretend Meta server built in. Everyone starts there. Real mode needs the token, a green connection test, and typing REAL. That typing is the owner's "go".
-2. **The first real launch is 1 ad.** After one real ad comes back paused and checked, bigger launches open up.
+2. **The first real launch of each ad account is 1 ad.** After one real ad comes back paused and checked, bigger launches open up for that ad account.
 3. **Campaign, ad set and ads are all made paused.** The owner turns on all three in Ads Manager.
 4. **The lock is a short allow list.** Six kinds of create, a few reads, only the listed fields, only the saved ad account. A hidden "method" field, batches and copies are refused too.
 5. **Changing the ad account number switches back to practice mode.**
@@ -19,7 +19,7 @@ Choices made while building, Dec 30, 2026. The rule was: pick the safest one.
 12. **The second step lasts 24 hours** per login, then a new code is needed.
 13. **An authenticator app only counts if it was added during the first setup or by someone already past the second step.** Otherwise a stolen password would be enough to add one.
 14. **5 wrong codes lock the account for 15 minutes.** At most 6 codes an hour.
-15. **Only the owner's account can use the META_TOKEN secret.** Other people can only use practice mode until Meta approves the app. The Facebook login button is not built yet.
+15. **Everyone uses their own Facebook key.** It is tested, then kept encrypted. Only the owner's account can use the META_TOKEN secret. The Facebook login button is not built yet.
 16. **The owner's details are in the database, not in the code.** They fill in when the invited email signs up.
 
 ## Launches
@@ -37,3 +37,10 @@ Choices made while building, Dec 30, 2026. The rule was: pick the safest one.
 26. **The live page comes from the `gh-pages` branch.** That is the one that switched GitHub Pages on without a click in GitHub's settings.
 27. **The Edge Functions load their code from this repo, locked to one commit.** A push never changes the live engine by accident.
 28. **Fonts, colors and login style match the Product Tester.** Text is bigger and darker than in the style reference.
+
+## Added after the first use
+29. **A launch keeps the ad account, Page, pixel and key it was approved with.** Switching accounts in the middle never changes it.
+30. **One batch makes one campaign and one ad set.** The page shows both names before the launch, in the launch window, and after.
+31. **An unknown country stops the launch.** Before, it could fall back to the US without saying so.
+32. **Files named by ad-spy tools get a yellow warning.** Using another brand's ad without permission is a common reason for a restriction.
+33. **Limits and the stopped queue are per user, not per ad account.** If Meta restricts one account, everything waits until Resume.

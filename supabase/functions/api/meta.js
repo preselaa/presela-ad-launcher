@@ -19,7 +19,7 @@ const CREATE = {
   adcreatives: { fields: ['name', 'object_story_spec', 'asset_feed_spec', 'degrees_of_freedom_spec', 'contextual_multi_ads', 'url_tags'], paused: false },
   ads: { fields: ['name', 'adset_id', 'creative', 'status'], paused: true },
 };
-const READ = [/^act_\d+$/, /^act_\d+\/(connected_instagram_accounts|adspixels|promote_pages|campaigns|advideos)$/, /^\d+$/, /^\d+\/(ads|adsets)$/, /^me\/permissions$/];
+const READ = [/^act_\d+$/, /^act_\d+\/(connected_instagram_accounts|adspixels|promote_pages|campaigns|advideos)$/, /^\d+$/, /^\d+\/(ads|adsets)$/, /^me\/(permissions|adaccounts)$/];
 export const NEEDS = ['ads_management', 'ads_read', 'pages_show_list', 'pages_read_engagement', 'pages_manage_ads', 'instagram_basic', 'business_management'];
 const READ_FIELDS = ['fields', 'limit', 'after', 'effective_status'];
 
@@ -97,6 +97,8 @@ export function makeMeta({ token, account, ours = new Set(), existing = false, s
       if (!list.length && failed) throw failed;
       return { data: list };
     },
+    // The ad accounts this key can open, so nobody has to type a number.
+    adAccounts: () => call('read_ad_accounts', 'GET', 'me/adaccounts', { fields: 'account_id,name,account_status,currency', limit: 200 }),
     // Which of the permissions the app needs are not on the token.
     missing: async () => { const d = await call('read_permissions', 'GET', 'me/permissions', {}), on = (d.data || []).filter((x) => x.status === 'granted').map((x) => x.permission); return NEEDS.filter((x) => !on.includes(x)); },
     pixels: () => call('read_pixels', 'GET', `${act}/adspixels`, { fields: 'id,name', limit: 100 }),

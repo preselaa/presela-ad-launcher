@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildName, numberRows, pairByName, pairInOrder, pairKey, parseSheet, ratioTag, sheetToRows, slotFor, splitRows } from '../supabase/functions/api/names.js';
+import { buildName, numberRows, readCountries, pairByName, pairInOrder, pairKey, parseSheet, ratioTag, sheetToRows, slotFor, splitRows } from '../supabase/functions/api/names.js';
 import { canLaunch, priceMatches, pricesIn, runChecks } from '../supabase/functions/api/checks.js';
 import { driveFolderId, parseDriveFolder } from '../supabase/functions/api/drive.js';
 import { privateAddress, readProduct, safeUrl } from '../supabase/functions/api/shop.js';
@@ -50,3 +50,9 @@ test('Google Drive folder', () => {
   const html = '<div class="flip-entry" id="entry-1AbcDefGhIjKlMnOpQrSt" tabindex="0"><div class="flip-entry-info"><a href="https://drive.google.com/file/d/1AbcDefGhIjKlMnOpQrSt/view?usp=drive_web" target="_blank"><div class="flip-entry-title">bolt &amp; nut_4x5.jpg</div></a></div></div><div class="flip-entry" id="entry-2AbcDefGhIjKlMnOpQrSt"><a href="https://drive.google.com/drive/folders/2AbcDefGhIjKlMnOpQrSt"><div class="flip-entry-title">sub</div></a></div>';
   assert.deepEqual(parseDriveFolder(html), [{ id: '1AbcDefGhIjKlMnOpQrSt', name: 'bolt & nut_4x5.jpg' }]);
 });
+
+test('pairing keeps typed text and leaves split files alone', () => { const r = pairByName([{ id: 1, feed: 'a', primaries: [''], link: '' }, { id: 2, story: 'b', primaries: ['Mine', 'Two'], link: 'x.com', product_id: 'p' }], of); assert.equal(r.length, 1); assert.deepEqual([r[0].primaries, r[0].link, r[0].product_id], [['Mine', 'Two'], 'x.com', 'p']); assert.equal(pairByName(splitRows(r, () => 9), of).length, 2); });
+test('several columns of one kind in a pasted sheet', () => { assert.deepEqual(sheetToRows('Headline 1\tHeadline 2\tPrimary text\nA\tB\tC'), [{ headline: 'A', more: { headline: ['B'] }, primary: 'C' }]); });
+test('countries', () => { assert.deepEqual(readCountries('US, Canada; united kingdom'), { codes: ['US', 'CA', 'GB'], bad: [] }); assert.deepEqual(readCountries('us ca'), { codes: ['US', 'CA'], bad: [] }); assert.deepEqual(readCountries('UK,Narnia'), { codes: ['GB'], bad: ['Narnia'] }); assert.deepEqual(readCountries(''), { codes: [], bad: [] }); });
+for (const [what, id, lvl, change] of [['a file that never finished uploading', 'files', 'stop', (b) => { b.ads[0].story_file = 'gone'; }], ['unknown country', 'country', 'stop', (b) => { b.setup.bad_countries = ['Narnia']; }], ['two descriptions on a paired ad', 'onedesc', 'warn', (b) => { b.files.b = { ...b.files.a, name: 'b.jpg', sha256: 't' }; b.ads[0].story_file = 'b'; b.ads[0].copy.descriptions = ['x', 'y']; }], ['a file saved from another brand', 'spy', 'warn', (b) => { b.files.a.name = 'adverthunt-meta-ad-1.mp4'; }]])
+  test(`check: ${what}`, () => { const b = base(); change(b); const c = runChecks(b); assert.equal(level(c, id), lvl, JSON.stringify(c)); });

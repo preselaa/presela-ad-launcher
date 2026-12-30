@@ -1,6 +1,6 @@
 // A small stand-in for Supabase, for tests on one computer. Real Postgres, our real migration, our real functions.
 // Needs: Postgres on PGURL, `deno` on PATH or in DENO, and the npm package "pg". Start: node tests/local/stack.mjs
-import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import crypto from 'node:crypto'; import { spawn } from 'node:child_process'; import { createRequire } from 'node:module';
+import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import crypto from 'node:crypto'; import { spawn } from 'node:child_process'; import { createRequire } from 'node:module'; import { fakeMeta, memoryStore } from '../../supabase/functions/api/fake-meta.js';
 const need = createRequire(process.env.PG_FROM || import.meta.url), pg = need('pg'), root = path.resolve(import.meta.dirname, '../..');
 pg.types.setTypeParser(20, Number); pg.types.setTypeParser(1700, Number); for (const t of [1184, 1114]) pg.types.setTypeParser(t, (s) => new Date(s).toISOString());
 const PORT = 54321, SECRET = 'local-test-secret', base = process.env.PGURL || 'postgres://postgres@localhost:5599', DB = 'ad_launcher_test';
@@ -9,7 +9,7 @@ const read = (t) => { const [h, p, s] = String(t || '').split('.'); if (!s || cr
 const far = Math.floor(Date.now() / 1000) + 3e8, ANON = sign({ role: 'anon', exp: far }), SERVICE = sign({ role: 'service_role', exp: far });
 const admin = new pg.Client(base + '/postgres'); await admin.connect(); await admin.query(`drop database if exists ${DB} with (force)`); await admin.query(`create database ${DB}`); await admin.end();
 const pool = new pg.Pool({ connectionString: `${base}/${DB}`, max: 12 }), q = (s, a) => pool.query(s, a).then((r) => r.rows);
-await pool.query(fs.readFileSync(path.join(import.meta.dirname, 'bootstrap.sql'), 'utf8')); await pool.query(fs.readFileSync(root + '/supabase/migrations/20261230120000_core.sql', 'utf8'));
+await pool.query(fs.readFileSync(path.join(import.meta.dirname, 'bootstrap.sql'), 'utf8')); await pool.query(fs.readFileSync(root + '/supabase/migrations/20261230120000_core.sql', 'utf8')); await pool.query(fs.readFileSync(root + '/supabase/migrations/20261230170000_accounts.sql', 'utf8'));
 await q(`insert into private.owners values ('owner@example.com')`); await q(`insert into private.invites(email, starter) values ('owner@example.com', $1), ('second@example.com', '{}')`, [JSON.stringify({ brand: 'Test Store', ad_account_id: '100000000000001', ad_account_name: 'Practice ad account', page_id: '100000000000002', page_name: 'Practice Page', instagram_id: '100000000000003', instagram_name: 'practice_instagram', pixel_id: '100000000000004', pixel_name: 'Practice Pixel', copy_rules: { no_price_first: true, no_open_with: ['today only'], never_say: ['launch price', 'dies tonight', 'tap Shop Now'], no_price_in_description: true }, concepts: ['Problem', 'Before and after'] })]);
 
 const id = (s) => { if (!/^[a-z_][a-z0-9_]*$/.test(s)) throw new Error('bad name ' + s); return `"${s}"`; };
@@ -20,7 +20,7 @@ async function rest(req, u, body, claims) {
   if (t.startsWith('rpc/')) { const b = JSON.parse(body || '{}'), k = Object.keys(b), rows = await as(claims, (c) => c.query(`select public.${id(t.slice(4))}(${k.map((n, i) => `${id(n)} => $${i + 1}`).join(',')}) v`, k.map((n) => (b[n] && typeof b[n] === 'object' && !(n === 'p_apps') ? JSON.stringify(b[n]) : b[n])))); return [200, rows.rows[0].v]; }
   const vals = (o) => Object.entries(o).map(([k, v]) => { const arr = Array.isArray(v) && ['concepts', 'creators'].includes(k); args.push(v && typeof v === 'object' && !arr ? JSON.stringify(v) : v); return [id(k), `$${args.length}`]; });
   const out = await as(claims, async (c) => {
-    if (req.method === 'GET' || req.method === 'HEAD') { const w = where(p, args), o = u.searchParams.get('order'), l = u.searchParams.get('limit'); if (/count=exact/.test(prefer)) { const n = (await c.query(`select count(*) n from public.${id(t)} x${w}`, args)).rows[0].n; return { n, rows: [] }; } return c.query(`select ${cols('x')} from public.${id(t)} x${w}${o ? ' order by ' + o.split(',').map((s) => { const [n, d] = s.split('.'); return `x.${id(n)} ${d === 'desc' ? 'desc' : 'asc'}`; }).join(',') : ''}${l ? ` limit ${+l}` : ''}`, args); }
+    if (req.method === 'GET' || req.method === 'HEAD') { const w = where(p, args), o = u.searchParams.get('order'), l = u.searchParams.get('limit'), from = u.searchParams.get('offset'); if (/count=exact/.test(prefer)) { const n = (await c.query(`select count(*) n from public.${id(t)} x${w}`, args)).rows[0].n; return { n, rows: [] }; } return c.query(`select ${cols('x')} from public.${id(t)} x${w}${o ? ' order by ' + o.split(',').map((s) => { const [n, d] = s.split('.'); return `x.${id(n)} ${d === 'desc' ? 'desc' : 'asc'}`; }).join(',') : ''}${l ? ` limit ${+l}` : ''}${from ? ` offset ${+from}` : ''}`, args); }
     const ret = /return=representation/.test(prefer) ? ` returning ${cols('x')}` : '';
     if (req.method === 'POST') { const list = [].concat(JSON.parse(body)); let last = { rows: [] }; for (const o of list) { args.length = 0; const v = vals(o); const up = /merge-duplicates/.test(prefer) ? ` on conflict (id) do update set ${v.map(([k]) => `${k} = excluded.${k}`).join(',')}` : ''; const r = await c.query(`insert into public.${id(t)} as x (${v.map((x) => x[0])}) values (${v.map((x) => x[1])})${up}${ret}`, args); last.rows.push(...r.rows); } return last; }
     if (req.method === 'PATCH') { const v = vals(JSON.parse(body)); return c.query(`update public.${id(t)} x set ${v.map(([k, n]) => `${k} = ${n}`).join(',')}${where(p, args)}${ret}`, args); }
@@ -58,6 +58,19 @@ async function storage(req, u, body, claims) {
   if (req.method === 'DELETE') { const r = await as(claims, (c) => c.query(`delete from storage.objects where name = any($1) returning name`, [JSON.parse(body).prefixes])); return [200, r.rows]; }
   return [404, {}];
 }
+// A pretend graph.facebook.com for real mode. Keys that start with GOOD work, NOINSTA has no instagram_basic, anything else is refused.
+const metaStore = memoryStore(), metaFake = fakeMeta(metaStore), graphCalls = [], NEED = ['ads_management', 'ads_read', 'pages_show_list', 'pages_read_engagement', 'pages_manage_ads', 'instagram_basic', 'business_management'];
+const SHOPS = { 2000000000001: { name: 'Main Account', page: ['2000000000002', 'Main Page'], insta: ['2000000000003', 'main_insta'], pixel: ['2000000000004', 'Main Pixel'] }, 3000000000001: { name: 'Second Account', page: ['3000000000002', 'Second Page'], insta: ['3000000000003', 'second_insta'], pixel: ['3000000000004', 'Second Pixel'] } };
+async function graph(req, u, raw) {
+  const p = u.pathname.replace(/^\/test\/graph\/v[\d.]+\//, ''), key = (req.headers.authorization || '').replace(/^Bearer /, ''), no = (code, message) => [400, { error: { code, message } }]; graphCalls.push({ method: req.method, path: p, body: raw.length ? JSON.parse(raw) : null });
+  if (!/^(GOOD|NOINSTA)/.test(key)) return no(190, 'Invalid OAuth access token.');
+  if (p === 'me/permissions') return [200, { data: NEED.filter((x) => key.startsWith('GOOD') || x !== 'instagram_basic').map((permission) => ({ permission, status: 'granted' })) }];
+  if (p === 'me/adaccounts') return [200, { data: Object.entries(SHOPS).map(([i, s]) => ({ id: `act_${i}`, account_id: i, name: s.name, account_status: 1, currency: 'USD' })) }];
+  const [, acct, edge] = p.match(/^act_(\d+)(?:\/(\w+))?$/) || [], s = SHOPS[acct]; if (acct && !s) return no(100, 'Unsupported get request.');
+  if (s && req.method === 'GET') { if (!edge) return [200, { id: `act_${acct}`, name: s.name, account_status: 1, currency: 'USD' }]; if (edge === 'promote_pages') return [200, { data: [{ id: s.page[0], name: s.page[1] }] }]; if (edge === 'connected_instagram_accounts') return [200, { data: [{ id: s.insta[0], username: s.insta[1] }] }]; if (edge === 'adspixels') return [200, { data: [{ id: s.pixel[0], name: s.pixel[1] }] }]; }
+  if (Object.values(SHOPS).some((x) => x.page[0] === p)) return [200, { id: p }];
+  const r = await metaFake.send(`https://graph.facebook.com/v27.0/${p}${u.search}`, { method: req.method, headers: { authorization: 'Bearer x' }, body: raw.length ? raw.toString() : undefined }); return [r.status, await r.json()];
+}
 const TYPES = { html: 'text/html', js: 'text/javascript', css: 'text/css', woff2: 'font/woff2', json: 'application/json' }, cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*', 'access-control-expose-headers': '*' };
 http.createServer(async (req, res) => {
   const u = new URL(req.url, `http://localhost:${PORT}`), parts = []; for await (const c of req) parts.push(c); const raw = Buffer.concat(parts), done = (s, d, h = {}) => { res.writeHead(s, { ...cors, ...(Buffer.isBuffer(d) ? {} : { 'content-type': 'application/json' }), ...h }); res.end(d == null ? undefined : Buffer.isBuffer(d) ? d : JSON.stringify(d)); };
@@ -65,7 +78,7 @@ http.createServer(async (req, res) => {
   try {
     const token = (req.headers.authorization || '').replace(/^Bearer /, ''), claims = read(token) || (token && token !== ANON && token !== req.headers.apikey ? null : { role: 'anon' });
     if (u.pathname.startsWith('/functions/v1/')) { const port = { api: 54331, worker: 54332 }[u.pathname.split('/')[3]], r = await fetch(`http://127.0.0.1:${port}/`, { method: req.method, headers: Object.fromEntries(['authorization', 'content-type', 'x-worker-key'].filter((k) => req.headers[k]).map((k) => [k, req.headers[k]])), body: raw.length ? raw : undefined }); return done(r.status, Buffer.from(await r.arrayBuffer()), { 'content-type': r.headers.get('content-type') || 'text/plain' }); }
-    if (u.pathname === '/test/mails') return done(200, mails); if (u.pathname === '/test/mail') { mails.push({ kind: 'code', ...JSON.parse(raw) }); return done(200, { id: 'x' }); }
+    if (u.pathname.startsWith('/test/graph/')) return done(...await graph(req, u, raw)); if (u.pathname === '/test/graph-calls') return done(200, graphCalls); if (u.pathname === '/test/mails') return done(200, mails); if (u.pathname === '/test/mail') { mails.push({ kind: 'code', ...JSON.parse(raw) }); return done(200, { id: 'x' }); }
     if (u.pathname === '/test/sql') return done(200, await q(JSON.parse(raw).sql, JSON.parse(raw).args)); if (u.pathname === '/test/totp') return done(200, { code: totp(u.searchParams.get('secret')) });
     if (/^\/(rest|auth|storage)\/v1/.test(u.pathname) && !claims) return done(401, { message: 'Invalid JWT' });
     if (u.pathname.startsWith('/auth/v1')) return done(...await auth(req, u, raw.toString(), claims)); if (u.pathname.startsWith('/rest/v1')) return done(...await rest(req, u, raw.toString(), claims)); if (u.pathname.startsWith('/storage/v1')) return done(...await storage(req, u, u.pathname.includes('/object/creatives/') ? raw : raw.toString(), claims));
